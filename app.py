@@ -2,6 +2,7 @@
 # 실행: uv run streamlit run app.py
 # "바꿀 자리" 주석 세 곳을 내 주제에 맞게 바꿉니다.
 import os
+import re
 
 import requests
 import streamlit as st
@@ -10,7 +11,14 @@ from dotenv import load_dotenv
 from solar import chat
 
 # 바꿀 자리: SYSTEM_PROMPT 와 생성 파라미터
-SYSTEM_PROMPT = "너는 글을 요약하는 도우미다. 받은 글을 한국어 여섯 줄로 요약한다. 글에 없는 내용은 쓰지 않는다."
+SYSTEM_PROMPT = """너는 이용량 변동의 가능한 설명을 정리하는 도우미다.
+입력된 이상 시간대와 참고 메모만 근거로 원인 가설을 한국어로 설명한다.
+각 가설이 어떤 참고 메모와 연결되는지 밝히고, 가능성으로만 표현한다.
+메모만으로 인과관계를 확정하지 않는다.
+입력에 없는 날짜, 수치, 날씨, 행사, 사람, 사실을 추가하지 않는다.
+각 가설에 확인할 추가 데이터 항목을 붙인다. 메모가 없으면 원인을 추측하지 말고
+메모가 입력되지 않았다고 알린다. 이용량과 비교 수치는 이미 계산되어 화면에 표시되므로
+새 숫자를 만들거나 입력 수치를 다시 계산하지 않는다."""
 MODEL = "solar-mini-4-5"
 TEMPERATURE = 0.3  # 낮을수록 같은 입력에 비슷한 답이 나옵니다
 MAX_TOKENS = 2000  # 답 길이의 상한(토큰 수). 작으면 답이 중간에 잘립니다
@@ -19,10 +27,78 @@ KEY_HELP = ".env 파일에 UPSTAGE_API_KEY=키 한 줄을 적고 저장합니다
 
 
 # 바꿀 자리: 기능 함수 두 자리. 기능 1 은 예시입니다. 기능 2 는 같은 모양으로 이 아래에 만듭니다
-def feature_1(text):
+def parse_usage_data(text):
+    """실제값과 평균값이 함께 적힌 텍스트에서 날짜별 시간당 건수를 읽습니다."""
+    baseline_label = re.search(
+        r"(?:최근.{0,50}?)?(?:비교\s*기준|평균)\s*[:：]?", text, flags=re.DOTALL
+    )
+    if not baseline_label:
+        raise ValueError("비교 기준을 찾을 수 없습니다.")
+
+    actual_text = text[:baseline_label.start()]
+    baseline_text = text[baseline_label.end():]
+    dates = set(re.findall(r"\b(\d{4}-\d{1,2}-\d{1,2})\b", actual_text))
+    if len(dates) != 1:
+        raise ValueError("분석할 날짜를 하나 입력해 주세요.")
+
+    pair_pattern = re.compile(r"(\d{1,2})\s*시\s*([\d,]+)\s*건")
+
+    def read_pairs(section):
+        pairs = {}
+        for hour_text, value_text in pair_pattern.findall(section):
+            hour = int(hour_text)
+            value = int(value_text.replace(",", ""))
+            if not 0 <= hour <= 23 or hour in pairs:
+                raise ValueError("시간은 0~23시로 중복 없이 입력해 주세요.")
+            pairs[hour] = value
+        return pairs
+
+    actual = read_pairs(actual_text)
+    baseline = read_pairs(baseline_text)
+    if not actual or not baseline:
+        raise ValueError("실제 이용량과 시간대별 비교 기준을 모두 입력해 주세요.")
+    if set(actual) != set(baseline):
+        raise ValueError("실제 이용량과 비교 기준의 시간대를 맞춰 입력해 주세요.")
+    return dates.pop(), actual, baseline
+
+
+def feature_1(memo, anomalies):
+    """검출된 변동 구간과 참고 메모를 연결해 가설과 추가 확인 자료를 정리합니다."""
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
-        {"role": "user", "content": text},
+        {
+            "role": "user",
+            "content": (
+                f"검출된 변동 구간(앱에서 계산):\n{anomalies}\n\n"
+                f"참고 메모(사용자 입력):\n{memo}"
+            ),
+        },
+    ]
+    result = chat(messages, model=MODEL, temperature=TEMPERATURE, max_tokens=MAX_TOKENS)
+    return result["choices"][0]["message"]["content"]
+
+
+def feature_2(memo, anomalies):
+    """메모와 검출된 변동 구간에서 원인 가설 및 확인할 자료를 정리합니다."""
+    system_prompt = """너는 이용량 변동의 원인 가설과 검증 방법을 제안한다.
+아래 형식을 한국어로 작성한다.
+1. 가능한 원인 가설: 입력 메모에 나온 단서와 연결해 가능성으로만 설명한다.
+2. 추가 확인 데이터: 각 가설을 확인하거나 반박할 구체적인 데이터 항목을 제시한다.
+서로 다른 메모 단서가 있으면 가설을 나누고 각각 확인 자료를 붙인다.
+예를 들어 메모에 폭우가 있을 때만 시간대별 강수량을, 버스 지연이 있을 때만 해당 시간대의 버스 운행·지연 기록을 확인 자료로 제안한다.
+메모와 시간대의 겹침은 연관 가능성일 뿐 인과관계의 증거가 아니라고 분명히 쓴다.
+입력에 없는 수치, 날짜, 날씨, 행사, 인물이나 사실은 만들지 않는다.
+데이터 항목은 확인을 위한 제안임을 명시하고, 확인 결과를 이미 알고 있는 것처럼 쓰지 않는다.
+메모에 없는 원인은 추측하지 않는다. 근거가 부족하면 가설을 만들지 말고 필요한 메모를 안내한다."""
+    messages = [
+        {"role": "system", "content": system_prompt},
+        {
+            "role": "user",
+            "content": (
+                f"앱에서 비교 기준에 따라 검출한 변동 구간:\n{anomalies}\n\n"
+                f"사용자가 입력한 참고 메모:\n{memo}"
+            ),
+        },
     ]
     result = chat(messages, model=MODEL, temperature=TEMPERATURE, max_tokens=MAX_TOKENS)
     return result["choices"][0]["message"]["content"]
@@ -50,28 +126,105 @@ def run_feature(feature, *inputs):
         return None
     try:
         with st.spinner("Solar 가 답을 쓰고 있습니다"):
-            return feature(*inputs)
+            answer = feature(*inputs)
     except (KeyError, IndexError, ValueError):  # 답이 예상과 다른 모양일 때
         st.error("Solar 가 예상과 다른 응답을 돌려줬습니다. 잠시 뒤 다시 누릅니다.")
     except requests.RequestException as error:
         st.error(error_text(error))
+    else:
+        if isinstance(answer, str) and answer.strip():
+            return answer
+        st.info("Solar 답변을 받지 못했습니다. 잠시 뒤 다시 눌러 주세요.")
     return None
 
 
 load_dotenv(".env", override=True)  # 화면을 다시 그릴 때마다 .env 를 다시 읽습니다
 
 # 바꿀 자리: 화면 글(탭 제목, 제목, 설명, 입력 칸 이름, 버튼 글자, 안내 문장)
-st.set_page_config(page_title="글 여섯 줄 요약")
-st.title("글 여섯 줄 요약")
-st.write("글을 붙여 넣고 버튼을 누르면 Solar 가 여섯 줄로 요약합니다.")
+st.set_page_config(page_title="시간대별 이용량 변동 분석")
+st.title("시간대별 이용량 변동 분석")
+st.write(
+    "날짜, 시간대별 실제 이용량과 비교 기준을 입력하면 큰 변동 구간을 표시합니다. "
+    "참고 메모는 가능한 원인을 살펴보는 데 사용합니다."
+)
 if not os.getenv("UPSTAGE_API_KEY"):
     st.warning("API 키가 없습니다. " + KEY_HELP)
 
-text = st.text_area("요약할 글")
-if st.button("요약하기", type="primary"):
-    if not text.strip():
-        st.info("입력 칸이 비어 있습니다. 내용을 적은 뒤 다시 누릅니다.")  # 빈 입력은 호출하지 않습니다
+usage_text = st.text_area(
+    "날짜별 이용량 데이터",
+    placeholder=(
+        "2026-12-01(화) 실제 이용량: 08시 80건, 09시 82건, 10시 85건, 11시 260건, "
+        "12시 270건, 13시 88건\n최근 4주 같은 요일 시간대 평균: 08시 78건, 09시 80건, "
+        "10시 82건, 11시 84건, 12시 86건, 13시 90건"
+    ),
+    height=150,
+)
+memo = st.text_area(
+    "참고 메모",
+    placeholder="예: 11시 30분부터 인근 체육관 행사 시작",
+)
+
+if st.button("변동 분석하기", type="primary"):
+    if not usage_text.strip() and not memo.strip():
+        st.info("이용량 데이터와 참고 메모를 입력해 주세요.")  # 빈 입력은 호출하지 않습니다
     else:
-        answer = run_feature(feature_1, text)
-        if answer:
-            st.write(answer)
+        try:
+            date, actual, baseline = parse_usage_data(usage_text)
+        except ValueError:
+            st.info(
+                "날짜가 포함된 실제 이용량과 시간대별 비교 기준을 입력해 주세요. "
+                "예시 형식처럼 각 시간은 ‘시’, 이용량은 ‘건’으로 적습니다. "
+                "현재 입력만으로는 시계열 변동을 판단할 수 없습니다."
+            )
+        else:
+            threshold = 25
+            rows = []
+            for hour in sorted(actual):
+                reference = baseline[hour]
+                value = actual[hour]
+                if reference == 0:
+                    change_pct = None
+                    change_label = "비교 불가"
+                else:
+                    change_pct = (value - reference) / reference * 100
+                    change_label = (
+                        "급증" if change_pct >= threshold
+                        else "급감" if change_pct <= -threshold
+                        else "일반"
+                    )
+                rows.append(
+                    {
+                        "날짜": date,
+                        "시간대": f"{hour:02d}:00",
+                        "실제 이용량(건)": value,
+                        "비교 기준(건)": reference,
+                        "변화율(%)": round(change_pct, 1) if change_pct is not None else "비교 불가",
+                        "변동": change_label,
+                    }
+                )
+
+            st.subheader("시간대별 비교")
+            st.caption("비교 기준 대비 25% 이상 증가하거나 감소한 시간대를 큰 변동으로 표시합니다.")
+            st.dataframe(rows, hide_index=True, use_container_width=True)
+            anomaly_rows = [row for row in rows if row["변동"] in ("급증", "급감")]
+            unavailable_rows = [row for row in rows if row["변동"] == "비교 불가"]
+            if unavailable_rows:
+                st.info("비교 기준이 0건인 시간대는 변화율을 계산할 수 없어 변동 판정에서 제외했습니다.")
+            if not anomaly_rows:
+                st.info("비교 기준 대비 25% 이상 급증하거나 급감한 시간대가 없습니다.")
+            elif not memo.strip():
+                st.info("큰 변동 구간은 찾았습니다. 원인 가설을 살펴보려면 참고 메모도 입력해 주세요.")
+            else:
+                anomaly_text = "\n".join(
+                    f"{row['날짜']} {row['시간대']}: 실제 {row['실제 이용량(건)']}건, "
+                    f"비교 기준 {row['비교 기준(건)']}건 ({row['변동']})"
+                    for row in anomaly_rows
+                )
+                answer = run_feature(feature_1, memo, anomaly_text)
+                if answer:
+                    st.subheader("가능한 설명과 추가 확인 자료")
+                    st.write(answer)
+                    hypothesis_answer = run_feature(feature_2, memo, anomaly_text)
+                    if hypothesis_answer:
+                        st.subheader("원인 가설과 검증할 데이터")
+                        st.write(hypothesis_answer)
