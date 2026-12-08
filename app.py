@@ -8,6 +8,16 @@ import requests
 import streamlit as st
 from dotenv import load_dotenv
 
+from official_data import (
+    NEMC_BEDS,
+    NEMC_DASHBOARD,
+    SPATIC_DASHBOARD,
+    SUBWAY_CATALOG,
+    SUBWAY_OPERATOR,
+    compare_hourly,
+    read_hourly_csv,
+    read_subway_snapshot,
+)
 from solar import chat
 
 # 바꿀 자리: SYSTEM_PROMPT 와 생성 파라미터
@@ -142,45 +152,43 @@ def run_feature(feature, *inputs):
 
 load_dotenv(".env", override=True)  # 화면을 다시 그릴 때마다 .env 를 다시 읽습니다
 
-EXAMPLES = [
-    (
-        "지하철 환승역",
-        "2026-12-07 실제 이용량: 07시 410건, 08시 980건, 09시 520건\n"
-        "최근 4주 같은 요일 평균: 07시 400건, 08시 610건, 09시 500건",
-        "07시 50분부터 인근 버스 정류장에 임시 우회 안내가 게시됐다.",
-    ),
-    (
-        "공공도서관",
-        "2026-12-05 실제 이용량: 13시 82건, 14시 38건, 15시 87건\n"
-        "최근 4주 같은 요일 평균: 13시 80건, 14시 84건, 15시 83건",
-        "14시부터 전기 점검으로 열람실 한 곳의 출입이 제한됐다.",
-    ),
-    (
-        "전통시장",
-        "2026-12-06 실제 이용량: 11시 145건, 12시 285건, 13시 290건\n"
-        "최근 4주 같은 요일 평균: 11시 140건, 12시 175건, 13시 180건",
-        "12시에 시장 광장에서 시식 행사가 시작됐다.",
-    ),
-    (
-        "응급실",
-        "2026-12-04 실제 이용량: 19시 16건, 20시 32건, 21시 19건\n"
-        "최근 4주 같은 요일 평균: 19시 17건, 20시 18건, 21시 18건",
-        "20시에 인근 야간 진료소의 접수가 마감됐다는 공지가 있었다.",
-    ),
-    (
-        "수능",
-        "2026-11-12 가상 시험일 시간대별 순찰차 배치 대수: 06시 2대, 07시 4대, "
-        "08시 5대, 09시 3대\n"
-        "최근 4주 같은 요일 평균: 06시 2대, 07시 2대, 08시 2대, 09시 2대",
-        "가상 모의 수능 상황입니다. 07시경 시험장 인근에서 살인 사건이 발생했습니다. "
-        "사건 전후 시간대의 순찰차 배치 대수를 평소의 같은 시간대와 비교합니다.",
-    ),
-]
+def show_official_data():
+    st.subheader("공식 자료 · 최근 6개월 비교")
+    subway, emergency, exam = st.tabs(["지하철 환승역", "응급실", "수능"])
+    with subway:
+        st.markdown(f"[서울교통공사]({SUBWAY_OPERATOR}) · [서울 열린데이터광장 승하차 원자료]({SUBWAY_CATALOG})")
+        records = read_subway_snapshot()
+        if records:
+            st.caption(
+                f"{records[0]['월']} ~ {records[-1]['월']} · 서울역 1호선 · "
+                "일별 교통카드 기록을 합산한 월별 승차·하차 인원입니다."
+            )
+            st.bar_chart(records, x="월", y=["승차 인원", "하차 인원"], stack=False)
+            st.dataframe(records, hide_index=True)
+        st.info("공개 집계로 기록된 기간을 보여줍니다. 실시간 환승 인원은 이 자료에서 제공하지 않습니다.")
+    with emergency:
+        st.markdown(f"[중앙응급의료센터 모니터링]({NEMC_DASHBOARD}) · [실시간 가용병상 API 안내]({NEMC_BEDS})")
+        st.info("실시간 가용병상은 내원 건수와 다른 지표입니다. 시간대별 실시간 내원 건수와 6개월 원자료의 공개 경로는 확인되지 않았습니다.")
+    with exam:
+        st.markdown(f"[서울경찰청 교통정보센터]({SPATIC_DASHBOARD})")
+        st.info("공개 교통정보에서 확인할 수 있는 항목은 교통량과 통제 정보입니다. 수능일 시간대별 순찰차 배치 대수는 공개 수치가 확인되지 않아 비교 표를 표시하지 않습니다.")
 
-
-def fill_example(usage, note):
-    st.session_state["usage_input"] = usage
-    st.session_state["memo_input"] = note
+    with st.expander("공식 집계 CSV로 시간대별 비교"):
+        st.caption("권한이 있는 집계 자료를 올려 주세요. 열 이름은 날짜, 시간, 수치입니다. 날짜는 YYYY-MM-DD, 시간은 0~23, 수치는 음이 아닌 정수를 사용합니다.")
+        upload = st.file_uploader("집계 CSV", type="csv")
+        if upload is None:
+            return
+        try:
+            counts = read_hourly_csv(upload.getvalue())
+        except ValueError as error:
+            st.warning(str(error))
+            return
+        day = st.selectbox("비교할 날짜", sorted({day for day, _ in counts}, reverse=True))
+        start, rows = compare_hourly(counts, day)
+        st.caption(f"비교 범위는 {start}부터 {day} 전날까지입니다. 같은 요일에 기록된 값으로 평균을 계산하며, 표본 수를 함께 표시합니다.")
+        if not any(row["비교 표본 수"] for row in rows):
+            st.info("이 기간에 같은 요일의 비교 표본이 없습니다.")
+        st.dataframe(rows, hide_index=True)
 
 
 # 바꿀 자리: 화면 글(탭 제목, 제목, 설명, 입력 칸 이름, 버튼 글자, 안내 문장)
@@ -193,25 +201,19 @@ st.write(
 if not os.getenv("UPSTAGE_API_KEY"):
     st.warning("API 키가 없습니다. " + KEY_HELP)
 
-st.subheader("예시 불러오기")
-st.caption("버튼을 누르면 두 입력 칸이 가상 예시로 바뀝니다. 내용을 수정한 뒤 분석할 수 있습니다.")
-for column, (label, example_usage, example_memo) in zip(st.columns(len(EXAMPLES)), EXAMPLES):
-    column.button(label, on_click=fill_example, args=(example_usage, example_memo))
+show_official_data()
+st.subheader("직접 입력해 분석")
 
 usage_text = st.text_area(
     "날짜별 이용량 데이터",
     key="usage_input",
-    placeholder=(
-        "2026-12-01(화) 실제 이용량: 08시 80건, 09시 82건, 10시 85건, 11시 260건, "
-        "12시 270건, 13시 88건\n최근 4주 같은 요일 시간대 평균: 08시 78건, 09시 80건, "
-        "10시 82건, 11시 84건, 12시 86건, 13시 90건"
-    ),
+    placeholder="날짜와 실제 이용량, 최근 6개월 같은 요일의 시간대별 비교 기준을 적어 주세요.",
     height=150,
 )
 memo = st.text_area(
     "참고 메모",
     key="memo_input",
-    placeholder="예: 11시 30분부터 인근 체육관 행사 시작",
+    placeholder="공식 공지, 행사, 운영 변경 등 확인된 참고 사항을 적어 주세요.",
     height=160,
 )
 

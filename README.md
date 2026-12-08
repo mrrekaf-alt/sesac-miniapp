@@ -4,7 +4,7 @@
 
 ## 공개 URL
 
-확인된 공개 앱 URL은 없습니다. 소스 코드는 [GitHub 저장소](https://github.com/mrrekaf-alt/sesac-miniapp)에서 볼 수 있습니다.
+[Streamlit 미니앱](https://sesac-miniapp.streamlit.app/) · [Vercel 발표 자료](https://presentation-sigma-puce-13.vercel.app/)
 
 로컬에서 실행하려면 프로젝트 폴더에서 다음 명령을 실행한 뒤 터미널에 표시되는 주소를 엽니다.
 
@@ -18,6 +18,7 @@ uv run streamlit run app.py
 |---|---|
 | [app.py](app.py) | Streamlit 화면을 구성하고 입력을 검증합니다. 시간대별 변화율을 계산하고 Solar의 설명을 표시합니다. |
 | [solar.py](solar.py) | `chat` 함수로 Upstage Solar API에 요청을 보내고 응답을 반환합니다. |
+| [official_data.py](official_data.py), [data/seoul_station_monthly.csv](data/seoul_station_monthly.csv) | 서울역 공식 승하차 집계와 업로드한 시간대별 집계의 6개월 비교를 처리합니다. |
 | [requirements.md](requirements.md) | 앱 기획, 요구사항 10개, 테스트 입력 4개와 실행 결과를 담습니다. |
 | [test_app.py](test_app.py) | 빈 입력을 제외한 요구사항 사례를 화면 없이 실행하고, Solar 판정을 받아 표로 출력합니다. |
 | [test_log.md](test_log.md) | 자동 테스트의 실행 시각, 판정, 근거를 누적합니다. |
@@ -33,8 +34,9 @@ uv run streamlit run app.py
 
 1. **시간대별 이용량 변동 탐지**
    - 날짜, 시간대별 실제 이용량과 비교 기준을 입력하면 시간대별 실제 값, 비교 기준, 변화율을 표로 보여줍니다.
-   - 지하철 환승역, 공공도서관, 전통시장, 응급실, 수능 버튼을 누르면 해당 환경의 가상 이용량과 참고 메모가 함께 입력됩니다.
-   - 수능 예시에서는 가상 시험일 07시경 인근에서 발생한 살인 사건을 참고 메모로 불러옵니다. 분석 표에서 시간대별 순찰차 배치 대수를 평소 기준과 비교하고 몇 대 차이인지 확인할 수 있습니다.
+   - 공식 자료 탭에서 서울역 1호선의 최근 공개 6개월 승하차 집계와 응급실·수능 관련 공개 출처를 확인합니다.
+   - 날짜·시간·수치 열이 있는 집계 CSV를 올리면 선택일 직전 6개월의 같은 요일·시간대 평균과 표본 수를 표시합니다.
+   - 서울역 자료는 서울 열린데이터광장의 2026년 5~10월 일별 교통카드 기록을 월별로 합산한 값입니다. 응급실 내원 건수와 수능일 순찰차 배치 대수는 해당 실시간 집계의 공개 경로가 확인되지 않았습니다. [서울 열린데이터광장 원자료](https://data.seoul.go.kr/dataList/OA-12914/F/1/datasetView.do)
    - 비교 기준보다 25% 이상 늘거나 줄어든 시간대를 급증·급감으로 표시합니다. 비교 기준이 0이면 변화율을 계산할 수 없다고 표시합니다.
    - 참고 메모가 있으면 변동 구간과 함께 가능한 설명을 살펴봅니다.
 2. **원인 가설과 확인 자료 제안**
@@ -144,3 +146,4 @@ Codex 가 파일을 바꿀 때마다 아래 표에 한 줄씩 더합니다(AGENT
 | 2026-12-08 | 서로 다른 운영 환경의 예시 버튼 추가 | app.py, README.md | 가상 이용량 데이터와 참고 메모 5쌍을 불러오는 버튼 추가 |
 | 2026-12-08 | 물류센터 예시를 수능 예시로 교체 | app.py, README.md | 가상 시험일 이용량과 순찰차 배치 계획의 변경 전후 비교 추가 |
 | 2026-12-08 | 수능 예시에서 순찰차 배치 비교 | app.py, README.md | 가상 사건 메모와 시간대별 순찰차 배치 대수 및 평소 기준과의 차이 표시 |
+| 2026-12-08 | 가상 예시를 공식 자료와 6개월 비교로 변경 | app.py, official_data.py, data/seoul_station_monthly.csv, README.md, presentation/index.html | 서울역 실측 집계, 분야별 출처 및 자료 공백, CSV 비교 추가 |
