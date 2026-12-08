@@ -74,7 +74,15 @@ def fetch_seoul_live():
             if boarding is not None or alighting is not None:
                 subway.append({"집계 구간": f"최근 {minutes}분", "승차(명)": boarding, "하차(명)": alighting})
 
-    return {"subway": subway}, datetime.now(KST)
+    road = None
+    try:
+        speed = float(root.findtext(".//AVG_ROAD_DATA/ROAD_TRAFFIC_SPD", ""))
+        stamp = datetime.fromisoformat(root.findtext(".//AVG_ROAD_DATA/ROAD_TRAFFIC_TIME", ""))
+        if 0 <= speed < float("inf"):
+            road = (stamp.strftime("%Y-%m-%d %H:%M"), speed)
+    except ValueError:
+        pass
+    return {"subway": subway, "road": road}, datetime.now(KST)
 
 
 def fetch_emergency_beds(service_key):

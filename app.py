@@ -15,7 +15,6 @@ from official_data import (
     SEOUL_LIVE_AREA,
     SEOUL_LIVE_MAP,
     SPATIC_DASHBOARD,
-    SPATIC_TRAFFIC,
     SUBWAY_CATALOG,
     SUBWAY_HOURLY_CATALOG,
     SUBWAY_OPERATOR,
@@ -49,7 +48,7 @@ KEY_HELP = ".env 파일에 UPSTAGE_API_KEY=키 한 줄을 적고 저장합니다
 def parse_usage_data(text, unit="건"):
     """실제값과 평균값이 함께 적힌 텍스트에서 날짜별 시간당 수치를 읽습니다."""
     baseline_label = re.search(
-        r"(?:최근.{0,50}?)?(?:비교\s*기준|평균)\s*[:：]?", text, flags=re.DOTALL
+        r"(?:최근.{0,50}?)?(?:비교\s*기준|평균)\s*(?:[:：]|(?=\d{1,2}\s*시))", text, flags=re.DOTALL
     )
     if not baseline_label:
         raise ValueError("비교 기준을 찾을 수 없습니다.")
@@ -60,7 +59,7 @@ def parse_usage_data(text, unit="건"):
     if len(dates) != 1:
         raise ValueError("분석할 날짜를 하나 입력해 주세요.")
 
-    pair_pattern = re.compile(r"(\d{1,2})\s*시\s*([\d,]+)\s*(건|대|명)")
+    pair_pattern = re.compile(r"(\d{1,2})\s*시\s*([\d,]+(?:\.\d+)?)\s*(건|대|명|개|km/h)")
 
     def read_pairs(section):
         pairs = {}
@@ -68,7 +67,7 @@ def parse_usage_data(text, unit="건"):
             if item_unit != unit:
                 raise ValueError("실제값과 비교 기준에 같은 단위를 사용해 주세요.")
             hour = int(hour_text)
-            value = int(value_text.replace(",", ""))
+            value = (float if unit == "km/h" else int)(value_text.replace(",", ""))
             if not 0 <= hour <= 23 or hour in pairs:
                 raise ValueError("시간은 0~23시로 중복 없이 입력해 주세요.")
             pairs[hour] = value
@@ -174,7 +173,7 @@ def subway_hourly():
         return read_subway_hourly_snapshot(), True
 
 DEMO_SCENARIOS = {
-    "지하철 환승역": {
+    "가상 지하철 환승역": {
         "metric": "승차 인원",
         "source": ("서울시 실시간 승하차", SEOUL_CITY_API),
         "usage": (
@@ -186,36 +185,30 @@ DEMO_SCENARIOS = {
         "verify": "실제 버스 우회 운행 시각과 환승역의 분 단위 승차 기록을 대조합니다.",
         "scope": "공식 실시간 자료는 권역별 승하차 범위이며, 예시의 시간대별 인원과 비교 기준은 가상입니다.",
     },
-    "응급실": {
-        "metric": "응급실 내원 건수",
+    "가상 응급실": {
+        "metric": "응급실 가용병상",
         "source": ("국립중앙의료원 가용병상 API", NEMC_BEDS),
-        "usage": (
-            "2026-12-04 가상 응급실 내원 건수: 19시 17건, 20시 31건, 21시 20건\n"
-            "가상 최근 6개월 같은 요일 시간대별 평균: 19시 16건, 20시 18건, 21시 19건"
-        ),
-        "memo": "가상 상황입니다. 인근 야간 진료소가 20시에 접수를 마감한다는 공지가 있었습니다.",
-        "hypothesis": "야간 진료소 접수가 끝난 뒤 일부 환자가 응급실을 찾았을 가능성이 있습니다.",
-        "verify": "진료소의 실제 접수 종료 시각과 익명화된 응급실 시간대별 내원 경로 집계를 확인합니다.",
-        "scope": "공식 실시간 자료는 가용병상이며, 예시의 내원 건수와 비교 기준은 가상입니다.",
+        "usage": "2026-12-04 가상 기관 가용병상: 19시 8개, 20시 4개, 21시 7개\n가상 최근 6개월 같은 요일 평균: 19시 8개, 20시 8개, 21시 8개",
+        "memo": "가상 상황입니다. 20시에 병상 점검을 시작했다는 운영 메모가 있습니다.",
+        "hypothesis": "점검을 위해 일부 병상의 사용을 일시 중단했을 가능성이 있습니다.",
+        "verify": "병상 점검 시각과 기관의 가용병상 갱신 기록을 확인합니다.",
+        "scope": "한 기관의 시점별 가용병상을 비교합니다. 예시 수치와 메모는 가상입니다.",
     },
-    "수능": {
-        "metric": "순찰차 배치",
-        "source": ("서울경찰청 공개 교통정보", SPATIC_DASHBOARD),
-        "usage": (
-            "2026-11-12 가상 수능일 순찰차 배치: 06시 2대, 07시 4대, 08시 5대, 09시 2대\n"
-            "가상 최근 6개월 같은 요일 시간대별 평균: 06시 2대, 07시 2대, 08시 2대, 09시 2대"
-        ),
-        "memo": "가상 상황입니다. 07시부터 모의 시험장 주변의 입실 차량 안내를 강화한다는 교통 지원 공지가 있었습니다.",
-        "hypothesis": "모의 시험장 차량 안내를 강화한 시간대라 순찰차 배치가 늘었을 가능성이 있습니다.",
-        "verify": "교통 지원 공지와 시간대별 배치 변경 이력을 대조해 배치가 늘어난 사유를 확인합니다.",
-        "scope": "서울경찰청은 교통정보를 공개합니다. 이 예시의 순찰차 배치 수와 비교 기준은 가상입니다.",
+    "가상 수능": {
+        "metric": "권역 평균 주행속도",
+        "source": ("서울시 실시간 도로소통", SEOUL_CITY_API),
+        "usage": "2026-11-12 모의 시험일 권역 평균 주행속도: 07시 24km/h, 08시 14km/h, 09시 23km/h\n가상 최근 6개월 같은 요일 평균: 07시 25km/h, 08시 25km/h, 09시 25km/h",
+        "memo": "가상 상황입니다. 08시 입실 시간에 차량이 몰렸다는 모의 현장 메모가 있습니다.",
+        "hypothesis": "입실 시간대에 차량이 집중돼 권역 평균 주행속도가 낮아졌을 가능성이 있습니다.",
+        "verify": "같은 권역의 시간대별 교통량과 실제 입실 시간, 도로 통제 기록을 확인합니다.",
+        "scope": "수능 이동 여건을 살펴보는 모의 사례입니다. 속도와 메모는 가상입니다.",
     },
 }
 
 ACTUAL_MODES = {
     "실제 지하철 환승역": ("승차 인원", "명", SEOUL_CITY_API, "같은 역의 승차 집계와 버스·열차 운행 기록"),
-    "실제 응급실": ("응급실 내원 건수", "건", NEMC_BEDS, "해당 응급실의 시간대별 내원 집계와 운영 변경 기록"),
-    "실제 수능": ("순찰차 배치", "대", SPATIC_DASHBOARD, "확인 권한이 있는 시간대별 배치 집계와 교통 지원 공지"),
+    "실제 응급실": ("응급실 가용병상", "개", NEMC_BEDS, "해당 기관의 병상 갱신 이력와 운영 변경 기록"),
+    "실제 수능": ("권역 평균 주행속도", "km/h", SEOUL_CITY_API, "같은 권역의 교통량과 시험일 교통 공지"),
 }
 
 
@@ -282,9 +275,60 @@ def show_emergency_live():
         st.info("현재 응답에 해당 지역의 병상 수치가 없습니다.")
 
 
+def road_observation():
+    snapshot, _ = seoul_live()
+    if not snapshot["road"]:
+        raise LiveDataError("현재 공식 응답에 속도 또는 관측 시각이 없습니다.")
+    return snapshot["road"]
+
+
+@st.fragment(run_every="2m")
 def show_exam_sources():
-    st.markdown(f"[서울경찰청 교통정보센터]({SPATIC_DASHBOARD}) · [공개 교통량 정보]({SPATIC_TRAFFIC})")
-    st.info("교통량과 통제 정보는 공식 사이트에서 확인할 수 있습니다. 수능 당일 순찰차 배치 대수는 공개 실시간 수치가 확인되지 않아 표시하지 않습니다.")
+    st.markdown(f"**수능 이동 여건 · {SEOUL_LIVE_AREA} 도로소통** · [서울시 도시데이터]({SEOUL_CITY_API}) · [서울경찰청 교통정보]({SPATIC_DASHBOARD})")
+    st.caption("조회일의 권역 평균 주행속도입니다. 시험일 분석에는 해당 날짜에 관측한 자료를 사용하세요.")
+    try:
+        stamp, speed = road_observation()
+    except LiveDataError as error:
+        st.info(str(error))
+        return
+    st.metric("권역 평균 주행속도", f"{speed:g} km/h")
+    st.caption(f"서울시 관측 시각 {stamp} KST")
+
+
+def offer_observation(label):
+    emergency = label.endswith("응급실")
+    target = "실제 응급실" if emergency else "실제 수능"
+    metric, unit, _, _ = ACTUAL_MODES[target]
+    try:
+        if emergency:
+            key = emergency_service_key()
+            if not key:
+                st.info("서울 중구 가용병상 자동 조회에는 국립중앙의료원 API 연결 설정이 필요합니다. 공식 자료에서 확인한 병상 수도 직접 입력할 수 있습니다.")
+                return
+            rows, _ = emergency_live(key)
+            available = {row["응급의료기관"]: row for row in rows if row["기관 입력 시각(KST)"] and row["가용병상(개)"] is not None}
+            if not available:
+                st.info("기관 입력 시각과 가용병상 수가 함께 제공된 자료가 없습니다.")
+                return
+            place = st.selectbox("가용병상을 확인할 기관", list(available))
+            row = available[place]
+            stamp, value = row["기관 입력 시각(KST)"], row["가용병상(개)"]
+        else:
+            place = SEOUL_LIVE_AREA
+            stamp, value = road_observation()
+    except LiveDataError as error:
+        st.info(str(error))
+        return
+    st.write(f"공식 관측 · {place} · {stamp} KST · {metric} {value:g}{unit}")
+    if not emergency:
+        st.caption("수능 이동 여건의 참고 지표입니다. 관측 날짜와 분석하려는 시험 날짜를 확인하세요.")
+    if st.button("공식 관측값을 실제 분석에 넣기"):
+        select_actual_mode(target)
+        hour = int(stamp[11:13])
+        st.session_state["usage_input"] = f"{stamp[:10]} {metric}: {hour}시 {value:g}{unit}\n비교 기준: {hour}시 "
+        st.session_state["memo_input"] = f"{place} 공식 관측 시각 {stamp} KST."
+        st.rerun()
+    st.caption("관측값을 가져온 뒤 같은 기관·권역의 같은 시간대 비교 기준과 운영 메모를 입력하세요.")
 
 
 def show_hourly_comparison():
@@ -370,8 +414,9 @@ if actual_mode:
     st.markdown(f"**{actual_label}** · 단위: **{required_unit}** · [관련 공식 출처]({source_url})")
     st.caption(f"한 날짜의 시간대별 {metric_name}와 같은 시간대의 최근 6개월 비교 기준을 적어 주세요.")
     st.caption("첫 줄에는 날짜(YYYY-MM-DD)와 실제 수치를, 다음 줄에는 ‘비교 기준:’과 같은 시간대의 기준 수치를 적습니다.")
-    if actual_label == "실제 응급실":
-        st.caption("공식 API의 가용병상과 내원 건수는 서로 다른 지표입니다.")
+selected_label = actual_label or st.session_state.get("active_demo", "")
+if selected_label.endswith(("응급실", "수능")):
+    offer_observation(selected_label)
 
 usage_text = st.text_area(
     "날짜별 이용량 데이터",
@@ -394,7 +439,7 @@ if st.button("변동 분석하기", type="primary"):
     if not usage_text.strip() and not memo.strip():
         st.info("이용량 데이터와 참고 메모를 입력해 주세요.")  # 빈 입력은 호출하지 않습니다
     else:
-        unit_match = re.search(r"\d{1,2}\s*시\s*[\d,]+\s*(건|대|명)", usage_text)
+        unit_match = re.search(r"\d{1,2}\s*시\s*[\d,]+(?:\.\d+)?\s*(건|대|명|개|km/h)", usage_text)
         unit = actual_mode[1] if actual_mode else unit_match.group(1) if unit_match else "건"
         try:
             date, actual, baseline = parse_usage_data(usage_text, unit)
