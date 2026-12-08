@@ -3,6 +3,7 @@
 import calendar
 import csv
 import io
+import re
 from collections import defaultdict
 from datetime import date, datetime
 from pathlib import Path
@@ -15,6 +16,7 @@ import requests
 
 
 SUBWAY_CATALOG = "https://data.seoul.go.kr/dataList/OA-12914/F/1/datasetView.do"
+SUBWAY_HOURLY_CATALOG = "https://data.seoul.go.kr/dataList/OA-12921/A/1/datasetView.do"
 SUBWAY_OPERATOR = "https://www.seoulmetro.co.kr/"
 SEOUL_CITY_API = "https://data.seoul.go.kr/dataList/OA-21285/A/1/datasetView.do"
 SEOUL_LIVE_AREA = "광화문·덕수궁"
@@ -24,6 +26,7 @@ NEMC_BEDS = "https://www.data.go.kr/data/15000563/openapi.do"
 SPATIC_DASHBOARD = "https://www.spatic.go.kr/spatic/main/index.do"
 SPATIC_TRAFFIC = "https://www.spatic.go.kr/spatic/main/trafficlist.do"
 SUBWAY_SNAPSHOT = Path(__file__).resolve().parent / "data" / "seoul_station_monthly.csv"
+SUBWAY_HOURLY_SNAPSHOT = SUBWAY_SNAPSHOT.with_name("seoul_station_hourly.csv")
 KST = ZoneInfo("Asia/Seoul")
 
 
@@ -126,7 +129,8 @@ def six_months_before(day):
     return date(year, month, min(day.day, calendar.monthrange(year, month)[1]))
 
 
-def read_hourly_csv(raw):
+def parse_subway_hourly(raw):
+    """서울교통공사 공개 파일에서 서울역 1호선 승하차의 정시 구간을 읽습니다."""
     for encoding in ("utf-8-sig", "cp949"):
         try:
             reader = csv.DictReader(io.StringIO(raw.decode(encoding)))
@@ -134,22 +138,70 @@ def read_hourly_csv(raw):
         except UnicodeError:
             continue
     else:
-        raise ValueError("CSV 파일을 UTF-8 또는 CP949로 저장해 주세요.")
-    if not reader.fieldnames or not {"날짜", "시간", "수치"} <= set(reader.fieldnames):
-        raise ValueError("CSV에 날짜, 시간, 수치 열이 필요합니다.")
-    counts = {}
-    for line, row in enumerate(reader, 2):
+        raise ValueError("공식 파일의 인코딩을 읽을 수 없습니다.")
+    hour_columns = {hour: f"{hour:02d}-{hour+1:02d}시간대" for hour in range(6, 24)}
+    required = {"수송일자", "호선", "역명", "승하차구분", *hour_columns.values()}
+    if not reader.fieldnames or not required <= set(reader.fieldnames):
+        raise ValueError("공식 파일의 시간대별 열을 찾을 수 없습니다.")
+    counts = {"승차": {}, "하차": {}}
+    for row in reader:
+        kind = row["승하차구분"]
+        if row["호선"] != "1호선" or row["역명"] != "서울역" or kind not in counts:
+            continue
         try:
-            day = date.fromisoformat(row["날짜"].strip())
-            hour = int(row["시간"])
-            count = int(row["수치"])
-            if not 0 <= hour <= 23 or count < 0 or (day, hour) in counts:
-                raise ValueError
-        except (AttributeError, TypeError, ValueError):
-            raise ValueError(f"{line}행에 잘못되었거나 중복된 날짜, 시간, 수치가 있습니다.") from None
-        counts[day, hour] = count
-    if not counts:
-        raise ValueError("CSV에 비교할 행이 없습니다.")
+            day = date.fromisoformat(row["수송일자"].strip())
+        except (AttributeError, ValueError):
+            continue
+        for hour, column in hour_columns.items():
+            count = _nonnegative_int(row[column])
+            if count is not None:
+                counts[kind][day, hour] = count
+    if not all(counts.values()):
+        raise ValueError("서울역 1호선 승차·하차 자료를 찾을 수 없습니다.")
+    return counts
+
+
+def fetch_subway_hourly():
+    """공식 카탈로그에서 가장 최근 날짜로 표시된 공개 CSV를 자동으로 받습니다."""
+    try:
+        listing = requests.get(SUBWAY_HOURLY_CATALOG, timeout=(4, 9))
+        listing.raise_for_status()
+        files = re.findall(
+            r'<span title="[^"]*?(\d{8})\.csv"[^>]*?downloadFile\(\x27(\d+)\x27\)',
+            listing.text,
+            flags=re.IGNORECASE,
+        )
+        if not files:
+            raise ValueError("공식 카탈로그에 날짜가 표시된 파일이 없습니다.")
+        _, sequence = max(files)
+        with requests.post(
+            "https://datafile.seoul.go.kr/bigfile/iot/inf/nio_download.do",
+            params={"useCache": "false"},
+            data={"infId": "OA-12921", "infSeq": "1", "seq": sequence, "seqNo": ""},
+            headers={"Referer": SUBWAY_HOURLY_CATALOG},
+            timeout=(5, 24),
+            stream=True,
+        ) as response:
+            response.raise_for_status()
+            raw = bytearray()
+            for chunk in response.iter_content(256 * 1024):
+                raw.extend(chunk)
+                if len(raw) > 64 * 1024 * 1024:
+                    raise ValueError("공식 파일 크기가 조회 한도를 넘었습니다.")
+        return parse_subway_hourly(raw)
+    except (requests.RequestException, ValueError):
+        raise LiveDataError("공식 시간대별 파일을 불러오지 못했습니다.") from None
+
+
+def read_subway_hourly_snapshot():
+    counts = {"승차": {}, "하차": {}}
+    if SUBWAY_HOURLY_SNAPSHOT.is_file():
+        with SUBWAY_HOURLY_SNAPSHOT.open(encoding="utf-8", newline="") as file:
+            for row in csv.DictReader(file):
+                key = date.fromisoformat(row["날짜"]), int(row["시간"])
+                for kind, series in counts.items():
+                    if row[kind] != "":
+                        series[key] = int(row[kind])
     return counts
 
 

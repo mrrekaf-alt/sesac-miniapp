@@ -18,13 +18,15 @@ from official_data import (
     SPATIC_DASHBOARD,
     SPATIC_TRAFFIC,
     SUBWAY_CATALOG,
+    SUBWAY_HOURLY_CATALOG,
     SUBWAY_OPERATOR,
     KST,
     LiveDataError,
     compare_hourly,
     fetch_emergency_beds,
     fetch_seoul_live,
-    read_hourly_csv,
+    fetch_subway_hourly,
+    read_subway_hourly_snapshot,
     read_subway_snapshot,
 )
 from solar import chat
@@ -161,8 +163,16 @@ def run_feature(feature, *inputs):
 
 load_dotenv(".env", override=True)  # 화면을 다시 그릴 때마다 .env 를 다시 읽습니다
 
-seoul_live = st.cache_data(ttl=120, show_spinner=False)(fetch_seoul_live)
-emergency_live = st.cache_data(ttl=120, show_spinner=False)(fetch_emergency_beds)
+seoul_live = st.cache_data(ttl=110, show_spinner=False)(fetch_seoul_live)
+emergency_live = st.cache_data(ttl=110, show_spinner=False)(fetch_emergency_beds)
+
+
+@st.cache_data(ttl=86400, show_spinner=False)
+def subway_hourly():
+    try:
+        return fetch_subway_hourly(), False
+    except LiveDataError:
+        return read_subway_hourly_snapshot(), True
 
 REFERENCE_EXAMPLES = {
     "지하철 환승역": ("subway", "서울시 실시간 도시데이터", SEOUL_CITY_API,
@@ -220,6 +230,7 @@ def load_reference_example(label):
     st.session_state["reference_usage"] = usage
 
 
+@st.fragment(run_every="2m")
 def show_subway_live():
     st.markdown(f"**{SEOUL_LIVE_AREA} 실시간 승하차** · [서울시 API]({SEOUL_CITY_API}) · [실시간 지도]({SEOUL_LIVE_MAP})")
     st.caption("권역 안의 지하철역을 합산한 서울시 공개 표본입니다. 수치는 인원 범위이며, 역 안의 환승 인원을 별도로 집계하지 않습니다.")
@@ -230,13 +241,14 @@ def show_subway_live():
     except LiveDataError as error:
         st.warning(str(error))
         return
-    st.caption(f"조회 시각 {fetched_at:%Y-%m-%d %H:%M:%S} KST · 같은 요청은 최대 2분간 재사용")
+    st.caption(f"조회 시각 {fetched_at:%Y-%m-%d %H:%M:%S} KST · 화면을 열어 두면 2분마다 조회합니다.")
     if rows:
         st.dataframe(rows, hide_index=True)
     else:
         st.info("현재 응답에 승하차 수치가 없습니다.")
 
 
+@st.fragment(run_every="2m")
 def show_emergency_live():
     st.markdown(f"**서울 중구 응급실 가용병상** · [중앙응급의료센터 모니터링]({NEMC_DASHBOARD}) · [공공데이터포털 API]({NEMC_BEDS})")
     st.caption("가용병상은 현재 내원 건수나 실제 수용 확정 여부와 다릅니다. 실시간 내원 건수의 공개 경로는 확인되지 않았습니다.")
@@ -262,6 +274,29 @@ def show_exam_sources():
     st.info("교통량과 통제 정보는 공식 사이트에서 확인할 수 있습니다. 수능 당일 순찰차 배치 대수는 공개 실시간 수치가 확인되지 않아 표시하지 않습니다.")
 
 
+def show_hourly_comparison():
+    with st.expander("공식 자료로 시간대별 비교", expanded=True):
+        st.markdown(f"**서울역 1호선** · [서울교통공사 일별 시간대별 공개 자료]({SUBWAY_HOURLY_CATALOG})")
+        st.caption("서울 열린데이터광장의 최신 공개 파일을 자동으로 가져옵니다. 날짜를 바꾸면 직전 6개월의 같은 요일·시간대 평균이 다시 계산됩니다.")
+        with st.spinner("공식 시간대별 자료를 확인하고 있습니다."):
+            all_counts, fallback = subway_hourly()
+        direction = st.radio("승하차 구분", ("승차", "하차"), horizontal=True)
+        counts = all_counts[direction]
+        if not counts:
+            st.warning("현재 공식 시간대별 자료를 불러올 수 없습니다. 실시간 현황은 위에서 별도로 확인할 수 있습니다.")
+            return
+        days = sorted({day for day, _ in counts}, reverse=True)
+        if fallback:
+            st.warning("공식 사이트가 응답하지 않아 마지막으로 검증한 공개 집계 사본을 표시합니다.")
+        day = st.selectbox("비교할 날짜", days)
+        start, rows = compare_hourly(counts, day)
+        st.caption(f"공개 자료 범위 {days[-1]} ~ {days[0]} · 비교 구간 {start} ~ 선택일 전날 · 06:00~24:00 정시 구간")
+        if start < days[-1]:
+            st.info("공개 이력이 6개월보다 짧습니다. 제공된 같은 요일 기록만 평균에 포함합니다.")
+        st.line_chart(rows, x="시간대", y=["실제 수치", "같은 요일 평균"], x_label="시간대", y_label="인원(명)")
+        st.dataframe(rows, hide_index=True)
+
+
 def show_official_data():
     st.subheader("공식 자료 · 최근 6개월 비교")
     subway, emergency, exam = st.tabs(["지하철 환승역", "응급실", "수능"])
@@ -278,28 +313,11 @@ def show_official_data():
             st.bar_chart(records, x="월", y=["승차 인원", "하차 인원"], stack=False)
             st.dataframe(records, hide_index=True)
         st.info("공개 집계로 기록된 기간을 보여줍니다. 실시간 환승 인원은 이 자료에서 제공하지 않습니다.")
+        show_hourly_comparison()
     with emergency:
         show_emergency_live()
     with exam:
         show_exam_sources()
-
-    with st.expander("공식 집계 CSV로 시간대별 비교"):
-        st.caption("권한이 있는 집계 자료를 올려 주세요. 열 이름은 날짜, 시간, 수치입니다. 날짜는 YYYY-MM-DD, 시간은 0~23, 수치는 음이 아닌 정수를 사용합니다.")
-        upload = st.file_uploader("집계 CSV", type="csv")
-        if upload is None:
-            return
-        try:
-            counts = read_hourly_csv(upload.getvalue())
-        except ValueError as error:
-            st.warning(str(error))
-            return
-        day = st.selectbox("비교할 날짜", sorted({day for day, _ in counts}, reverse=True))
-        start, rows = compare_hourly(counts, day)
-        st.caption(f"비교 범위는 {start}부터 {day} 전날까지입니다. 같은 요일에 기록된 값으로 평균을 계산하며, 표본 수를 함께 표시합니다.")
-        if not any(row["비교 표본 수"] for row in rows):
-            st.info("이 기간에 같은 요일의 비교 표본이 없습니다.")
-        st.dataframe(rows, hide_index=True)
-
 
 # 바꿀 자리: 화면 글(탭 제목, 제목, 설명, 입력 칸 이름, 버튼 글자, 안내 문장)
 st.set_page_config(page_title="시간대별 이용량 변동 분석")
@@ -346,7 +364,7 @@ if st.button("변동 분석하기", type="primary"):
     if not usage_text.strip() and not memo.strip():
         st.info("이용량 데이터와 참고 메모를 입력해 주세요.")  # 빈 입력은 호출하지 않습니다
     elif usage_text == st.session_state.get("reference_usage"):
-        st.info("이 예시는 현재 조회값과 해석 메모를 보여줍니다. 변동을 분석하려면 같은 지표의 날짜·시간대별 집계와 6개월 비교 기준을 입력하거나, 공식 집계 CSV를 올려 주세요.")
+        st.info("이 예시는 현재 조회값과 해석 메모입니다. 서울역 1호선의 과거 시간대별 비교는 위의 ‘공식 자료로 시간대별 비교’에서 볼 수 있습니다.")
     else:
         unit = "대" if re.search(r"\d{1,2}\s*시\s*[\d,]+\s*대", usage_text) else "건"
         try:

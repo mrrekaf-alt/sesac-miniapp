@@ -18,7 +18,7 @@ uv run streamlit run app.py
 |---|---|
 | [app.py](app.py) | Streamlit 화면을 구성하고 입력을 검증합니다. 시간대별 변화율을 계산하고 Solar의 설명을 표시합니다. |
 | [solar.py](solar.py) | `chat` 함수로 Upstage Solar API에 요청을 보내고 응답을 반환합니다. |
-| [official_data.py](official_data.py), [data/seoul_station_monthly.csv](data/seoul_station_monthly.csv) | 서울역 공식 승하차 집계와 업로드한 시간대별 집계의 6개월 비교를 처리합니다. |
+| [official_data.py](official_data.py), [data](data) | 서울역 공식 승하차 집계와 시간대별 공개 파일 자동 조회를 처리합니다. |
 | [requirements.md](requirements.md) | 앱 기획, 요구사항 10개, 테스트 입력 4개와 실행 결과를 담습니다. |
 | [test_app.py](test_app.py) | 빈 입력을 제외한 요구사항 사례를 화면 없이 실행하고, Solar 판정을 받아 표로 출력합니다. |
 | [test_log.md](test_log.md) | 자동 테스트의 실행 시각, 판정, 근거를 누적합니다. |
@@ -39,7 +39,8 @@ uv run streamlit run app.py
    - 응급실 탭에서는 서버 환경변수 또는 Streamlit Secrets에 `NEMC_SERVICE_KEY`가 설정된 경우 서울 중구의 가용병상과 기관 입력 시각을 조회합니다. 설정이 없으면 [공식 API 안내](https://www.data.go.kr/data/15000563/openapi.do)를 표시합니다.
    - 발표에서 실시간 조회 화면을 펼치면 같은 Streamlit 자료를 볼 수 있습니다. 수능 장은 [서울경찰청 공개 교통량 정보](https://www.spatic.go.kr/spatic/main/trafficlist.do)로 연결합니다.
    - 앱의 예시 버튼 5개는 지하철 환승역, 응급실, 수능, 도심 상권, 관광 광장의 조회값과 해석 메모를 각각 불러옵니다. 도심 상권은 신한카드 결제 건수, 관광 광장은 추정 체류 인원과 혼잡도를 사용합니다. 비교 기준이 없는 실시간 조회값으로는 이용률이나 6개월 변동률을 계산하지 않습니다.
-   - 날짜·시간·수치 열이 있는 집계 CSV를 올리면 선택일 직전 6개월의 같은 요일·시간대 평균과 표본 수를 표시합니다.
+   - 서울교통공사 공개 파일을 자동으로 가져오고, 승하차 구분과 날짜를 선택하면 직전 6개월의 같은 요일·시간대 평균과 표본 수를 표시합니다. 공개 파일 조회가 실패하면 마지막으로 확인한 공식 데이터 사본을 표시합니다. [시간대별 공개 자료](https://data.seoul.go.kr/dataList/OA-12921/A/1/datasetView.do)
+   - 광화문·덕수궁 승하차와 인증이 설정된 응급실 가용병상 화면은 열어 둔 동안 2분마다 다시 조회합니다. 서울역의 공개 시간대별 이력과 실시간 조회값은 별도입니다.
    - 서울역 자료는 서울 열린데이터광장의 2026년 5~10월 일별 교통카드 기록을 월별로 합산한 값입니다. 응급실 내원 건수와 수능일 순찰차 배치 대수는 해당 실시간 집계의 공개 경로가 확인되지 않았습니다. [서울 열린데이터광장 원자료](https://data.seoul.go.kr/dataList/OA-12914/F/1/datasetView.do)
    - 비교 기준보다 25% 이상 늘거나 줄어든 시간대를 급증·급감으로 표시합니다. 비교 기준이 0이면 변화율을 계산할 수 없다고 표시합니다.
    - 참고 메모가 있으면 변동 구간과 함께 가능한 설명을 살펴봅니다.
@@ -153,3 +154,4 @@ Codex 가 파일을 바꿀 때마다 아래 표에 한 줄씩 더합니다(AGENT
 | 2026-12-08 | 가상 예시를 공식 자료와 6개월 비교로 변경 | app.py, official_data.py, data/seoul_station_monthly.csv, README.md, presentation/index.html | 서울역 실측 집계, 분야별 출처 및 자료 공백, CSV 비교 추가 |
 | 2026-12-08 | 공식 실시간 자료를 배포 앱과 발표에 연결 | app.py, official_data.py, README.md, presentation/index.html | 광화문·덕수궁 승하차 실시간 조회, 응급실 가용병상 연결, 공개 교통정보 연결 |
 | 2026-12-08 | 공식 실시간 예시 버튼 5개 추가 | app.py, official_data.py, README.md | 지하철·응급실·수능·상권·광장의 조회값과 참고 메모를 입력 칸에 불러오기 |
+| 2026-12-08 | 시간대별 자료 자동 조회로 변경 | app.py, official_data.py, data/seoul_station_hourly.csv, README.md | 수동 CSV 대신 서울역 공개 이력 자동 수집, 실시간 현황 자동 갱신 |
