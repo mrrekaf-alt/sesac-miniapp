@@ -85,6 +85,35 @@ def fetch_seoul_live():
     return {"subway": subway, "road": road}, datetime.now(KST)
 
 
+NEMC_BOARD = "https://mediboard.nemc.or.kr"
+
+
+def fetch_public_beds():
+    """공개 상황판의 서울시 응답에서 서울 중구 일반 응급실 병상을 읽습니다."""
+    try:
+        response = requests.get(
+            NEMC_BOARD + "/api/v1/dashboard/emergency/hospital",
+            params={"emogDesc": "11"}, timeout=(4, 10),
+        )
+        response.raise_for_status()
+        items = response.json()["result"]["data"]
+        rows = []
+        for item in items:
+            if item.get("emogDstr") != "1124" or not item.get("emogDesc"):
+                continue
+            value = item.get("generalRealTimeBed")
+            if not isinstance(value, int) or not item.get("updateDate"):
+                continue
+            stamp = datetime.fromisoformat(item["updateDate"])
+            rows.append({"응급의료기관": item["emogDesc"], "가용병상(개)": value,
+                         "상황판 갱신 시각(KST)": stamp.strftime("%Y-%m-%d %H:%M:%S")})
+        if not rows:
+            raise ValueError
+        return rows, datetime.now(KST)
+    except (requests.RequestException, ValueError, TypeError, KeyError, AttributeError):
+        raise LiveDataError("중앙응급의료센터에서 서울 중구의 병상 관측값을 가져오지 못했습니다.") from None
+
+
 def fetch_emergency_beds(service_key):
     root = _get_xml(
         "https://apis.data.go.kr/B552657/ErmctInfoInqireService/getEmrrmRltmUsefulSckbdInfoInqire",

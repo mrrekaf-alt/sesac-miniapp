@@ -20,7 +20,8 @@ from official_data import (
     SUBWAY_OPERATOR,
     LiveDataError,
     compare_hourly,
-    fetch_emergency_beds,
+    fetch_public_beds,
+    NEMC_BOARD,
     fetch_seoul_live,
     fetch_subway_hourly,
     read_subway_hourly_snapshot,
@@ -59,7 +60,7 @@ def parse_usage_data(text, unit="건"):
     if len(dates) != 1:
         raise ValueError("분석할 날짜를 하나 입력해 주세요.")
 
-    pair_pattern = re.compile(r"(\d{1,2})\s*시\s*([\d,]+(?:\.\d+)?)\s*(건|대|명|개|km/h)")
+    pair_pattern = re.compile(r"(\d{1,2})\s*시\s*(-?[\d,]+(?:\.\d+)?)\s*(건|대|명|개|km/h)")
 
     def read_pairs(section):
         pairs = {}
@@ -70,6 +71,8 @@ def parse_usage_data(text, unit="건"):
             value = (float if unit == "km/h" else int)(value_text.replace(",", ""))
             if not 0 <= hour <= 23 or hour in pairs:
                 raise ValueError("시간은 0~23시로 중복 없이 입력해 주세요.")
+            if value < 0 and (unit != "개" or section == baseline_text):
+                raise ValueError("이 지표와 비교 기준에는 음수를 사용할 수 없습니다.")
             pairs[hour] = value
         return pairs
 
@@ -162,7 +165,7 @@ def run_feature(feature, *inputs):
 load_dotenv(".env", override=True)  # 화면을 다시 그릴 때마다 .env 를 다시 읽습니다
 
 seoul_live = st.cache_data(ttl=110, show_spinner=False)(fetch_seoul_live)
-emergency_live = st.cache_data(ttl=110, show_spinner=False)(fetch_emergency_beds)
+emergency_live = st.cache_data(ttl=110, show_spinner=False)(fetch_public_beds)
 
 
 @st.cache_data(ttl=86400, show_spinner=False)
@@ -207,21 +210,13 @@ DEMO_SCENARIOS = {
 
 ACTUAL_MODES = {
     "실제 지하철 환승역": ("승차 인원", "명", SEOUL_CITY_API, "같은 역의 승차 집계와 버스·열차 운행 기록"),
-    "실제 응급실": ("응급실 가용병상", "개", NEMC_BEDS, "해당 기관의 병상 갱신 이력와 운영 변경 기록"),
+    "실제 응급실": ("응급실 가용병상", "개", NEMC_BOARD, "해당 기관의 병상 갱신 이력와 운영 변경 기록"),
     "실제 수능": ("권역 평균 주행속도", "km/h", SEOUL_CITY_API, "같은 권역의 교통량과 시험일 교통 공지"),
 }
 
 
-def emergency_service_key():
-    if key := os.getenv("NEMC_SERVICE_KEY"):
-        return key
-    try:
-        return st.secrets.get("NEMC_SERVICE_KEY")
-    except FileNotFoundError:
-        return None
-
-
 def select_actual_mode(label):
+    st.session_state.pop("input_source", None)
     st.session_state["actual_mode"] = label
     st.session_state["usage_input"] = ""
     st.session_state["memo_input"] = ""
@@ -229,9 +224,11 @@ def select_actual_mode(label):
 
 
 def load_demo(label):
+    st.session_state.pop("input_source", None)
     demo = DEMO_SCENARIOS[label]
-    st.session_state["usage_input"] = demo["usage"]
-    st.session_state["memo_input"] = demo["memo"]
+    uses_live = label.endswith(("응급실", "수능"))
+    st.session_state["usage_input"] = "" if uses_live else demo["usage"]
+    st.session_state["memo_input"] = "" if uses_live else demo["memo"]
     st.session_state["active_demo"] = label
     st.session_state.pop("actual_mode", None)
 
@@ -258,17 +255,14 @@ def show_subway_live():
 def show_emergency_live():
     st.markdown(f"**서울 중구 응급실 가용병상** · [중앙응급의료센터 모니터링]({NEMC_DASHBOARD}) · [공공데이터포털 API]({NEMC_BEDS})")
     st.caption("가용병상은 현재 내원 건수나 실제 수용 확정 여부와 다릅니다. 실시간 내원 건수의 공개 경로는 확인되지 않았습니다.")
-    key = emergency_service_key()
-    if not key:
-        st.info("국립중앙의료원 API 연결이 아직 설정되지 않았습니다. 위 공식 사이트에서 제공 정보를 확인할 수 있습니다.")
-        return
+    st.markdown(f"[실시간 일반 응급실 병상 상황판]({NEMC_BOARD})")
     st.button("가용병상 다시 조회", key="reload_emergency")
     try:
-        rows, fetched_at = emergency_live(key)
+        rows, fetched_at = emergency_live()
     except LiveDataError as error:
         st.warning(str(error))
         return
-    st.caption(f"조회 시각 {fetched_at:%Y-%m-%d %H:%M:%S} KST · 기관이 입력한 시각은 표에 별도 표시")
+    st.caption(f"조회 시각 {fetched_at:%Y-%m-%d %H:%M:%S} KST · 공식 상황판 갱신 시각은 표에 별도 표시")
     if rows:
         st.dataframe(rows, hide_index=True)
     else:
@@ -301,34 +295,42 @@ def offer_observation(label):
     metric, unit, _, _ = ACTUAL_MODES[target]
     try:
         if emergency:
-            key = emergency_service_key()
-            if not key:
-                st.info("서울 중구 가용병상 자동 조회에는 국립중앙의료원 API 연결 설정이 필요합니다. 공식 자료에서 확인한 병상 수도 직접 입력할 수 있습니다.")
-                return
-            rows, _ = emergency_live(key)
-            available = {row["응급의료기관"]: row for row in rows if row["기관 입력 시각(KST)"] and row["가용병상(개)"] is not None}
-            if not available:
-                st.info("기관 입력 시각과 가용병상 수가 함께 제공된 자료가 없습니다.")
-                return
-            place = st.selectbox("가용병상을 확인할 기관", list(available))
+            rows, _ = emergency_live()
+            available = {row["응급의료기관"]: row for row in rows}
+            place = st.selectbox("가용병상을 확인할 기관", sorted(available))
             row = available[place]
-            stamp, value = row["기관 입력 시각(KST)"], row["가용병상(개)"]
+            stamp, value = row["상황판 갱신 시각(KST)"], row["가용병상(개)"]
         else:
             place = SEOUL_LIVE_AREA
             stamp, value = road_observation()
     except LiveDataError as error:
-        st.info(str(error))
+        st.warning(str(error))
         return
-    st.write(f"공식 관측 · {place} · {stamp} KST · {metric} {value:g}{unit}")
+
+    st.write(f"최근 공식 관측 · {place} · {stamp} KST · {metric} {value:g}{unit}")
+    demo_mode = label.startswith("가상")
     if not emergency:
-        st.caption("수능 이동 여건의 참고 지표입니다. 관측 날짜와 분석하려는 시험 날짜를 확인하세요.")
-    if st.button("공식 관측값을 실제 분석에 넣기"):
-        select_actual_mode(target)
+        st.caption("수능 이동 여건의 참고 지표입니다. 날짜는 서울시가 교통 속도를 관측한 날입니다.")
+    old_source = st.session_state.get("input_source")
+    refresh = st.button("최신 관측값으로 입력 다시 채우기")
+    if not old_source or old_source[:2] != (label, place) or refresh:
         hour = int(stamp[11:13])
-        st.session_state["usage_input"] = f"{stamp[:10]} {metric}: {hour}시 {value:g}{unit}\n비교 기준: {hour}시 "
-        st.session_state["memo_input"] = f"{place} 공식 관측 시각 {stamp} KST."
-        st.rerun()
-    st.caption("관측값을 가져온 뒤 같은 기관·권역의 같은 시간대 비교 기준과 운영 메모를 입력하세요.")
+        observation = f"{stamp[:10]} {metric}: {hour}시 {value:g}{unit}"
+        memo = f"{place} · 공식 관측 {stamp} KST · {metric} {value:g}{unit}."
+        if demo_mode:
+            comparison = max(1, round(abs(value) * 1.5))
+            baseline = f"가상 비교 기준: {hour}시 {comparison}{unit}"
+            memo += " 비교 기준은 연습을 위해 가정한 값입니다. 운영 원인을 확인할 현장 기록은 없습니다."
+        else:
+            baseline = f"비교 기준: {hour}시 "
+        st.session_state["usage_input"] = observation + "\n" + baseline
+        st.session_state["memo_input"] = memo
+        st.session_state["input_source"] = (label, place, stamp, memo)
+    st.caption(f"입력에 반영한 관측 시각 {st.session_state['input_source'][2]} KST")
+    if demo_mode:
+        st.caption("공식 관측값과 가상 기준의 차이를 연습합니다. 이 차이는 실제 과거 대비 변화율을 뜻하지 않습니다.")
+    else:
+        st.caption("같은 기관·권역과 같은 시간대의 비교 기준을 입력하세요. 가능한 원인을 분석하려면 확인한 운영 메모를 덧붙이세요.")
 
 
 def show_hourly_comparison():
@@ -397,7 +399,7 @@ if not os.getenv("UPSTAGE_API_KEY"):
 
 show_official_data()
 st.subheader("분석 예시 불러오기")
-st.caption("예시 버튼은 날짜별 가상 수치와 최근 6개월 가상 기준을 넣습니다.")
+st.caption("지하철은 가상 예시를, 응급실과 수능은 최근 공식 관측값과 가상 비교 기준을 불러옵니다.")
 for column, label in zip(st.columns(len(DEMO_SCENARIOS)), DEMO_SCENARIOS):
     if column.button(label, key=f"example_{label}"):
         load_demo(label)
@@ -450,7 +452,7 @@ if st.button("변동 분석하기", type="primary"):
             )
         else:
             threshold = 25
-            metric = actual_mode[0] if actual_mode else demo["metric"] if demo and usage_text == demo["usage"] else "실제 수치"
+            metric = actual_mode[0] if actual_mode else demo["metric"] if demo else "실제 수치"
             actual_column = f"{metric}({unit})"
             baseline_column = f"비교 기준({unit})"
             rows = []
@@ -484,6 +486,8 @@ if st.button("변동 분석하기", type="primary"):
                 st.info("비교 기준 대비 25% 이상 급증하거나 급감한 시간대가 없습니다.")
             elif not memo.strip():
                 st.info("큰 변동 구간은 찾았습니다. 원인 가설을 살펴보려면 참고 메모도 입력해 주세요.")
+            elif st.session_state.get("input_source") and memo.strip() == st.session_state["input_source"][3]:
+                st.info("관측값만으로 변동 원인을 판단할 수 없습니다. 참고 메모에 해당 시각의 현장 상황을 추가해 주세요.")
             elif actual_mode:
                 st.subheader("원인 분석")
                 comparisons = [
