@@ -48,30 +48,51 @@ def _nonnegative_int(value):
         return None
 
 
-def fetch_subway_live():
+def fetch_seoul_live():
     # 서울시 명세에 공개된 샘플 조회입니다. 등록된 계정 키는 전송하지 않습니다.
     area = quote(SEOUL_LIVE_AREA, safe="")
     root = _get_xml(f"http://openapi.seoul.go.kr:8088/sample/xml/citydata/1/5/{area}")
     if root.findtext(".//AREA_NM") != SEOUL_LIVE_AREA:
         raise LiveDataError("광화문·덕수궁 권역 응답을 확인할 수 없습니다.")
-    entry = root.find(".//LIVE_SUB_PPLTN")
-    if entry is None:
-        return [], datetime.now(KST)
 
-    def band(prefix):
+    def band(entry, prefix):
         low = _nonnegative_int(entry.findtext(prefix + "_MIN"))
         high = _nonnegative_int(entry.findtext(prefix + "_MAX"))
         if low is None or high is None or low > high:
             return None
         return f"{low:,}~{high:,}"
 
-    rows = []
-    for minutes in (5, 10, 30):
-        boarding = band(f"SUB_{minutes}WTHN_GTON_PPLTN")
-        alighting = band(f"SUB_{minutes}WTHN_GTOFF_PPLTN")
-        if boarding is not None or alighting is not None:
-            rows.append({"집계 구간": f"최근 {minutes}분", "승차(명)": boarding, "하차(명)": alighting})
-    return rows, datetime.now(KST)
+    subway = []
+    entry = root.find(".//LIVE_SUB_PPLTN")
+    if entry is not None:
+        for minutes in (5, 10, 30):
+            boarding = band(entry, f"SUB_{minutes}WTHN_GTON_PPLTN")
+            alighting = band(entry, f"SUB_{minutes}WTHN_GTOFF_PPLTN")
+            if boarding is not None or alighting is not None:
+                subway.append({"집계 구간": f"최근 {minutes}분", "승차(명)": boarding, "하차(명)": alighting})
+
+    commerce = []
+    entry = root.find(".//LIVE_CMRCL_STTS[AREA_SH_PAYMENT_CNT]")
+    if entry is not None:
+        payments = _nonnegative_int(entry.findtext("AREA_SH_PAYMENT_CNT"))
+        if payments is not None:
+            commerce.append({
+                "공식 갱신 시각(KST)": entry.findtext("CMRCL_TIME"),
+                "신한카드 결제(건)": payments,
+                "상권 상태": entry.findtext("AREA_CMRCL_LVL"),
+            })
+
+    plaza = []
+    entry = root.find(".//LIVE_PPLTN_STTS[AREA_PPLTN_MIN]")
+    if entry is not None:
+        population = band(entry, "AREA_PPLTN")
+        if population is not None:
+            plaza.append({
+                "공식 갱신 시각(KST)": entry.findtext("PPLTN_TIME"),
+                "체류 추정 인원(명)": population,
+                "혼잡도": entry.findtext("AREA_CONGEST_LVL"),
+            })
+    return {"subway": subway, "commerce": commerce, "plaza": plaza}, datetime.now(KST)
 
 
 def fetch_emergency_beds(service_key):

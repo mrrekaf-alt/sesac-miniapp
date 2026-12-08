@@ -3,6 +3,7 @@
 # "바꿀 자리" 주석 세 곳을 내 주제에 맞게 바꿉니다.
 import os
 import re
+from datetime import datetime
 
 import requests
 import streamlit as st
@@ -18,10 +19,11 @@ from official_data import (
     SPATIC_TRAFFIC,
     SUBWAY_CATALOG,
     SUBWAY_OPERATOR,
+    KST,
     LiveDataError,
     compare_hourly,
     fetch_emergency_beds,
-    fetch_subway_live,
+    fetch_seoul_live,
     read_hourly_csv,
     read_subway_snapshot,
 )
@@ -159,8 +161,63 @@ def run_feature(feature, *inputs):
 
 load_dotenv(".env", override=True)  # 화면을 다시 그릴 때마다 .env 를 다시 읽습니다
 
-subway_live = st.cache_data(ttl=120, show_spinner=False)(fetch_subway_live)
+seoul_live = st.cache_data(ttl=120, show_spinner=False)(fetch_seoul_live)
 emergency_live = st.cache_data(ttl=120, show_spinner=False)(fetch_emergency_beds)
+
+REFERENCE_EXAMPLES = {
+    "지하철 환승역": ("subway", "서울시 실시간 도시데이터", SEOUL_CITY_API,
+        "광화문·덕수궁 권역의 교통카드 집계입니다. 최근 5·10·30분은 서로 겹치는 구간입니다. "
+        "구간을 합산하거나 역 안에서 갈아탄 인원으로 해석하지 않습니다."),
+    "응급실": ("emergency", "국립중앙의료원", NEMC_BEDS,
+        "서울 중구 응급실 가용병상은 기관이 입력한 시각의 보고값입니다. 내원 건수나 환자 수용 확정 여부를 나타내지 않습니다."),
+    "수능": ("exam", "서울경찰청 교통정보센터", SPATIC_DASHBOARD,
+        "수능 당일의 도로통제와 교통량은 공식 공지를 확인합니다. 순찰차 배치 대수는 이 공개 자료에서 확인되지 않습니다."),
+    "도심 상권": ("commerce", "서울시 실시간 상권현황", "https://data.seoul.go.kr/dataList/OA-22385/A/1/datasetView.do",
+        "광화문·덕수궁 상권의 신한카드 결제 집계입니다. 결제 건수는 전체 카드 결제 건수나 매장 방문객 수와 다를 수 있습니다."),
+    "관광 광장": ("plaza", "서울시 실시간 도시데이터", SEOUL_LIVE_MAP,
+        "광화문·덕수궁 권역의 체류 인원 범위는 통신 신호를 가공한 추정치입니다. 광장 출입 인원을 직접 세거나 이용률을 계산한 값은 아닙니다."),
+}
+
+
+def emergency_service_key():
+    if key := os.getenv("NEMC_SERVICE_KEY"):
+        return key
+    try:
+        return st.secrets.get("NEMC_SERVICE_KEY")
+    except FileNotFoundError:
+        return None
+
+
+def load_reference_example(label):
+    kind, source, url, interpretation = REFERENCE_EXAMPLES[label]
+    rows = []
+    checked_at = datetime.now(KST)
+    status = "공식 응답에 표시할 수치가 없습니다."
+    try:
+        if kind == "exam":
+            status = "주제에 해당하는 공개 실시간 배치 대수 없음"
+        elif kind == "emergency":
+            if key := emergency_service_key():
+                rows, checked_at = emergency_live(key)
+            else:
+                status = "가용병상 API 연결 미설정"
+        else:
+            snapshot, checked_at = seoul_live()
+            rows = snapshot[kind]
+    except LiveDataError as error:
+        status = str(error)
+
+    lines = [f"{checked_at:%Y-%m-%d} {label} · 조회 {checked_at:%H:%M:%S} KST"]
+    lines.extend(
+        " · ".join(f"{field}: {value if value is not None else '미제공'}" for field, value in row.items())
+        for row in rows
+    )
+    if not rows:
+        lines.append(status)
+    usage = "\n".join(lines)
+    st.session_state["usage_input"] = usage
+    st.session_state["memo_input"] = f"{interpretation}\n출처: {source} · {url}"
+    st.session_state["reference_usage"] = usage
 
 
 def show_subway_live():
@@ -168,7 +225,8 @@ def show_subway_live():
     st.caption("권역 안의 지하철역을 합산한 서울시 공개 표본입니다. 수치는 인원 범위이며, 역 안의 환승 인원을 별도로 집계하지 않습니다.")
     st.button("서울시 자료 다시 조회", key="reload_subway")
     try:
-        rows, fetched_at = subway_live()
+        snapshot, fetched_at = seoul_live()
+        rows = snapshot["subway"]
     except LiveDataError as error:
         st.warning(str(error))
         return
@@ -182,12 +240,7 @@ def show_subway_live():
 def show_emergency_live():
     st.markdown(f"**서울 중구 응급실 가용병상** · [중앙응급의료센터 모니터링]({NEMC_DASHBOARD}) · [공공데이터포털 API]({NEMC_BEDS})")
     st.caption("가용병상은 현재 내원 건수나 실제 수용 확정 여부와 다릅니다. 실시간 내원 건수의 공개 경로는 확인되지 않았습니다.")
-    key = os.getenv("NEMC_SERVICE_KEY")
-    if not key:
-        try:
-            key = st.secrets.get("NEMC_SERVICE_KEY")
-        except FileNotFoundError:
-            key = None
+    key = emergency_service_key()
     if not key:
         st.info("국립중앙의료원 API 연결이 아직 설정되지 않았습니다. 위 공식 사이트에서 제공 정보를 확인할 수 있습니다.")
         return
@@ -268,7 +321,13 @@ if not os.getenv("UPSTAGE_API_KEY"):
     st.warning("API 키가 없습니다. " + KEY_HELP)
 
 show_official_data()
-st.subheader("직접 입력해 분석")
+st.subheader("공식 자료 예시 불러오기")
+st.caption("버튼을 누르면 해당 환경의 조회값과 해석 메모가 두 입력 칸에 들어갑니다. 수치가 제공되지 않는 항목은 상태와 출처를 표시합니다.")
+for column, label in zip(st.columns(len(REFERENCE_EXAMPLES)), REFERENCE_EXAMPLES):
+    if column.button(label, key=f"reference_{REFERENCE_EXAMPLES[label][0]}"):
+        load_reference_example(label)
+
+st.subheader("날짜별 데이터와 참고 메모")
 
 usage_text = st.text_area(
     "날짜별 이용량 데이터",
@@ -286,6 +345,8 @@ memo = st.text_area(
 if st.button("변동 분석하기", type="primary"):
     if not usage_text.strip() and not memo.strip():
         st.info("이용량 데이터와 참고 메모를 입력해 주세요.")  # 빈 입력은 호출하지 않습니다
+    elif usage_text == st.session_state.get("reference_usage"):
+        st.info("이 예시는 현재 조회값과 해석 메모를 보여줍니다. 변동을 분석하려면 같은 지표의 날짜·시간대별 집계와 6개월 비교 기준을 입력하거나, 공식 집계 CSV를 올려 주세요.")
     else:
         unit = "대" if re.search(r"\d{1,2}\s*시\s*[\d,]+\s*대", usage_text) else "건"
         try:
