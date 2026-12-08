@@ -74,28 +74,7 @@ def fetch_seoul_live():
             if boarding is not None or alighting is not None:
                 subway.append({"집계 구간": f"최근 {minutes}분", "승차(명)": boarding, "하차(명)": alighting})
 
-    commerce = []
-    entry = root.find(".//LIVE_CMRCL_STTS[AREA_SH_PAYMENT_CNT]")
-    if entry is not None:
-        payments = _nonnegative_int(entry.findtext("AREA_SH_PAYMENT_CNT"))
-        if payments is not None:
-            commerce.append({
-                "공식 갱신 시각(KST)": entry.findtext("CMRCL_TIME"),
-                "신한카드 결제(건)": payments,
-                "상권 상태": entry.findtext("AREA_CMRCL_LVL"),
-            })
-
-    plaza = []
-    entry = root.find(".//LIVE_PPLTN_STTS[AREA_PPLTN_MIN]")
-    if entry is not None:
-        population = band(entry, "AREA_PPLTN")
-        if population is not None:
-            plaza.append({
-                "공식 갱신 시각(KST)": entry.findtext("PPLTN_TIME"),
-                "체류 추정 인원(명)": population,
-                "혼잡도": entry.findtext("AREA_CONGEST_LVL"),
-            })
-    return {"subway": subway, "commerce": commerce, "plaza": plaza}, datetime.now(KST)
+    return {"subway": subway}, datetime.now(KST)
 
 
 def fetch_emergency_beds(service_key):

@@ -3,7 +3,6 @@
 # "바꿀 자리" 주석 세 곳을 내 주제에 맞게 바꿉니다.
 import os
 import re
-from datetime import datetime
 
 import requests
 import streamlit as st
@@ -20,7 +19,6 @@ from official_data import (
     SUBWAY_CATALOG,
     SUBWAY_HOURLY_CATALOG,
     SUBWAY_OPERATOR,
-    KST,
     LiveDataError,
     compare_hourly,
     fetch_emergency_beds,
@@ -101,7 +99,7 @@ def feature_1(memo, anomalies):
     return result["choices"][0]["message"]["content"]
 
 
-def feature_2(memo, anomalies):
+def feature_2(memo, anomalies, subject=None):
     """메모와 검출된 변동 구간에서 원인 가설 및 확인할 자료를 정리합니다."""
     system_prompt = """너는 이용량 변동의 원인 가설과 검증 방법을 제안한다.
 아래 형식을 한국어로 작성한다.
@@ -113,12 +111,13 @@ def feature_2(memo, anomalies):
 입력에 없는 수치, 날짜, 날씨, 행사, 인물이나 사실은 만들지 않는다.
 데이터 항목은 확인을 위한 제안임을 명시하고, 확인 결과를 이미 알고 있는 것처럼 쓰지 않는다.
 메모에 없는 원인은 추측하지 않는다. 근거가 부족하면 가설을 만들지 말고 필요한 메모를 안내한다."""
+    subject_line = f"분석 지표: {subject}\n\n" if subject else ""
     messages = [
         {"role": "system", "content": system_prompt},
         {
             "role": "user",
             "content": (
-                f"앱에서 비교 기준에 따라 검출한 변동 구간:\n{anomalies}\n\n"
+                f"{subject_line}앱에서 비교 기준에 따라 검출한 변동 구간:\n{anomalies}\n\n"
                 f"사용자가 입력한 참고 메모:\n{memo}"
             ),
         },
@@ -213,11 +212,10 @@ DEMO_SCENARIOS = {
     },
 }
 
-REFERENCE_EXAMPLES = {
-    "도심 상권": ("commerce", "서울시 실시간 상권현황", "https://data.seoul.go.kr/dataList/OA-22385/A/1/datasetView.do",
-        "광화문·덕수궁 상권의 신한카드 결제 집계입니다. 결제 건수는 전체 카드 결제 건수나 매장 방문객 수와 다를 수 있습니다."),
-    "관광 광장": ("plaza", "서울시 실시간 도시데이터", SEOUL_LIVE_MAP,
-        "광화문·덕수궁 권역의 체류 인원 범위는 통신 신호를 가공한 추정치입니다. 광장 출입 인원을 직접 세거나 이용률을 계산한 값은 아닙니다."),
+ACTUAL_MODES = {
+    "실제 지하철 환승역": ("승차 인원", "명", SEOUL_CITY_API, "같은 역의 승차 집계와 버스·열차 운행 기록"),
+    "실제 응급실": ("응급실 내원 건수", "건", NEMC_BEDS, "해당 응급실의 시간대별 내원 집계와 운영 변경 기록"),
+    "실제 수능": ("순찰차 배치", "대", SPATIC_DASHBOARD, "확인 권한이 있는 시간대별 배치 집계와 교통 지원 공지"),
 }
 
 
@@ -230,28 +228,10 @@ def emergency_service_key():
         return None
 
 
-def load_reference_example(label):
-    kind, source, url, interpretation = REFERENCE_EXAMPLES[label]
-    rows = []
-    checked_at = datetime.now(KST)
-    status = "공식 응답에 표시할 수치가 없습니다."
-    try:
-        snapshot, checked_at = seoul_live()
-        rows = snapshot[kind]
-    except LiveDataError as error:
-        status = str(error)
-
-    lines = [f"{checked_at:%Y-%m-%d} {label} · 조회 {checked_at:%H:%M:%S} KST"]
-    lines.extend(
-        " · ".join(f"{field}: {value if value is not None else '미제공'}" for field, value in row.items())
-        for row in rows
-    )
-    if not rows:
-        lines.append(status)
-    usage = "\n".join(lines)
-    st.session_state["usage_input"] = usage
-    st.session_state["memo_input"] = f"{interpretation}\n출처: {source} · {url}"
-    st.session_state["reference_usage"] = usage
+def select_actual_mode(label):
+    st.session_state["actual_mode"] = label
+    st.session_state["usage_input"] = ""
+    st.session_state["memo_input"] = ""
     st.session_state.pop("active_demo", None)
 
 
@@ -260,7 +240,7 @@ def load_demo(label):
     st.session_state["usage_input"] = demo["usage"]
     st.session_state["memo_input"] = demo["memo"]
     st.session_state["active_demo"] = label
-    st.session_state.pop("reference_usage", None)
+    st.session_state.pop("actual_mode", None)
 
 
 @st.fragment(run_every="2m")
@@ -373,16 +353,25 @@ if not os.getenv("UPSTAGE_API_KEY"):
 
 show_official_data()
 st.subheader("분석 예시 불러오기")
-st.caption("지하철 환승역·응급실·수능은 날짜별 가상 수치와 최근 6개월 가상 기준을 넣습니다. 도심 상권·관광 광장은 공식 실시간 조회값을 넣습니다.")
-example_labels = [*DEMO_SCENARIOS, *REFERENCE_EXAMPLES]
-for column, label in zip(st.columns(len(example_labels)), example_labels):
+st.caption("예시 버튼은 날짜별 가상 수치와 최근 6개월 가상 기준을 넣습니다.")
+for column, label in zip(st.columns(len(DEMO_SCENARIOS)), DEMO_SCENARIOS):
     if column.button(label, key=f"example_{label}"):
-        if label in DEMO_SCENARIOS:
-            load_demo(label)
-        else:
-            load_reference_example(label)
+        load_demo(label)
 
-st.subheader("날짜별 데이터와 참고 메모")
+st.subheader("실제 자료 직접 입력")
+for column, label in zip(st.columns(len(ACTUAL_MODES)), ACTUAL_MODES):
+    if column.button(label, key=f"actual_{label}"):
+        select_actual_mode(label)
+
+actual_label = st.session_state.get("actual_mode")
+actual_mode = ACTUAL_MODES.get(actual_label)
+if actual_mode:
+    metric_name, required_unit, source_url, _ = actual_mode
+    st.markdown(f"**{actual_label}** · 단위: **{required_unit}** · [관련 공식 출처]({source_url})")
+    st.caption(f"한 날짜의 시간대별 {metric_name}와 같은 시간대의 최근 6개월 비교 기준을 적어 주세요.")
+    st.caption("첫 줄에는 날짜(YYYY-MM-DD)와 실제 수치를, 다음 줄에는 ‘비교 기준:’과 같은 시간대의 기준 수치를 적습니다.")
+    if actual_label == "실제 응급실":
+        st.caption("공식 API의 가용병상과 내원 건수는 서로 다른 지표입니다.")
 
 usage_text = st.text_area(
     "날짜별 이용량 데이터",
@@ -404,22 +393,19 @@ if demo and usage_text == demo["usage"]:
 if st.button("변동 분석하기", type="primary"):
     if not usage_text.strip() and not memo.strip():
         st.info("이용량 데이터와 참고 메모를 입력해 주세요.")  # 빈 입력은 호출하지 않습니다
-    elif usage_text == st.session_state.get("reference_usage"):
-        st.info("이 예시는 현재 조회값과 해석 메모입니다. 서울역 1호선의 과거 시간대별 비교는 위의 ‘공식 자료로 시간대별 비교’에서 볼 수 있습니다.")
     else:
         unit_match = re.search(r"\d{1,2}\s*시\s*[\d,]+\s*(건|대|명)", usage_text)
-        unit = unit_match.group(1) if unit_match else "건"
+        unit = actual_mode[1] if actual_mode else unit_match.group(1) if unit_match else "건"
         try:
             date, actual, baseline = parse_usage_data(usage_text, unit)
-        except ValueError:
+        except ValueError as error:
             st.info(
-                "날짜가 포함된 실제 이용량과 시간대별 비교 기준을 입력해 주세요. "
-                "시간은 ‘시’로 적고, 실제값과 비교 기준에는 ‘건’, ‘대’, ‘명’ 중 같은 단위를 사용합니다. "
-                "현재 입력만으로는 시계열 변동을 판단할 수 없습니다."
+                f"{error} 날짜·시간대별 실제값과 같은 시간대의 비교 기준을 모두 적어 주세요. "
+                f"이 분석의 단위는 ‘{unit}’입니다."
             )
         else:
             threshold = 25
-            metric = demo["metric"] if demo and usage_text == demo["usage"] else "실제 수치"
+            metric = actual_mode[0] if actual_mode else demo["metric"] if demo and usage_text == demo["usage"] else "실제 수치"
             actual_column = f"{metric}({unit})"
             baseline_column = f"비교 기준({unit})"
             rows = []
@@ -453,6 +439,23 @@ if st.button("변동 분석하기", type="primary"):
                 st.info("비교 기준 대비 25% 이상 급증하거나 급감한 시간대가 없습니다.")
             elif not memo.strip():
                 st.info("큰 변동 구간은 찾았습니다. 원인 가설을 살펴보려면 참고 메모도 입력해 주세요.")
+            elif actual_mode:
+                st.subheader("원인 분석")
+                comparisons = [
+                    f"{row['시간대']} {row['변동']}: 기준 {row[baseline_column]:,}{unit}, "
+                    f"당일 {row[actual_column]:,}{unit} ({row['변화율(%)']:+.1f}%)"
+                    for row in anomaly_rows
+                ]
+                for comparison in comparisons:
+                    st.write(comparison)
+                answer = run_feature(feature_2, memo, f"{date}\n" + "\n".join(comparisons), metric)
+                if answer:
+                    st.write(answer)
+                else:
+                    st.write(
+                        "참고 메모에 적힌 내용과 변동 시간대의 연관성을 확인해 볼 수 있습니다. "
+                        f"메모의 발생 시각을 {actual_mode[3]}와 대조해 주세요."
+                    )
             elif demo and usage_text == demo["usage"] and memo == demo["memo"]:
                 st.subheader("원인 가설과 추가 확인 자료")
                 for row in anomaly_rows:
