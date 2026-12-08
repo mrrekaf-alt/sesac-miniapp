@@ -140,6 +140,45 @@ def run_feature(feature, *inputs):
 
 load_dotenv(".env", override=True)  # 화면을 다시 그릴 때마다 .env 를 다시 읽습니다
 
+EXAMPLES = [
+    (
+        "지하철 환승역",
+        "2026-12-07 실제 이용량: 07시 410건, 08시 980건, 09시 520건\n"
+        "최근 4주 같은 요일 평균: 07시 400건, 08시 610건, 09시 500건",
+        "07시 50분부터 인근 버스 정류장에 임시 우회 안내가 게시됐다.",
+    ),
+    (
+        "공공도서관",
+        "2026-12-05 실제 이용량: 13시 82건, 14시 38건, 15시 87건\n"
+        "최근 4주 같은 요일 평균: 13시 80건, 14시 84건, 15시 83건",
+        "14시부터 전기 점검으로 열람실 한 곳의 출입이 제한됐다.",
+    ),
+    (
+        "전통시장",
+        "2026-12-06 실제 이용량: 11시 145건, 12시 285건, 13시 290건\n"
+        "최근 4주 같은 요일 평균: 11시 140건, 12시 175건, 13시 180건",
+        "12시에 시장 광장에서 시식 행사가 시작됐다.",
+    ),
+    (
+        "응급실",
+        "2026-12-04 실제 이용량: 19시 16건, 20시 32건, 21시 19건\n"
+        "최근 4주 같은 요일 평균: 19시 17건, 20시 18건, 21시 18건",
+        "20시에 인근 야간 진료소의 접수가 마감됐다는 공지가 있었다.",
+    ),
+    (
+        "물류센터",
+        "2026-12-03 실제 이용량: 01시 650건, 02시 220건, 03시 940건\n"
+        "최근 4주 같은 요일 평균: 01시 640건, 02시 600건, 03시 610건",
+        "02시에 분류 컨베이어가 멈췄고 03시부터 밀린 물량의 분류를 재개했다.",
+    ),
+]
+
+
+def fill_example(usage, note):
+    st.session_state["usage_input"] = usage
+    st.session_state["memo_input"] = note
+
+
 # 바꿀 자리: 화면 글(탭 제목, 제목, 설명, 입력 칸 이름, 버튼 글자, 안내 문장)
 st.set_page_config(page_title="시간대별 이용량 변동 분석")
 st.title("시간대별 이용량 변동 분석")
@@ -150,8 +189,14 @@ st.write(
 if not os.getenv("UPSTAGE_API_KEY"):
     st.warning("API 키가 없습니다. " + KEY_HELP)
 
+st.subheader("예시 불러오기")
+st.caption("버튼을 누르면 두 입력 칸이 가상 예시로 바뀝니다. 내용을 수정한 뒤 분석할 수 있습니다.")
+for column, (label, example_usage, example_memo) in zip(st.columns(len(EXAMPLES)), EXAMPLES):
+    column.button(label, on_click=fill_example, args=(example_usage, example_memo))
+
 usage_text = st.text_area(
     "날짜별 이용량 데이터",
+    key="usage_input",
     placeholder=(
         "2026-12-01(화) 실제 이용량: 08시 80건, 09시 82건, 10시 85건, 11시 260건, "
         "12시 270건, 13시 88건\n최근 4주 같은 요일 시간대 평균: 08시 78건, 09시 80건, "
@@ -161,6 +206,7 @@ usage_text = st.text_area(
 )
 memo = st.text_area(
     "참고 메모",
+    key="memo_input",
     placeholder="예: 11시 30분부터 인근 체육관 행사 시작",
 )
 
