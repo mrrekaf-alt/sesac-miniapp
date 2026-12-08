@@ -62,7 +62,7 @@ def parse_usage_data(text, unit="건"):
     if len(dates) != 1:
         raise ValueError("분석할 날짜를 하나 입력해 주세요.")
 
-    pair_pattern = re.compile(r"(\d{1,2})\s*시\s*([\d,]+)\s*(건|대)")
+    pair_pattern = re.compile(r"(\d{1,2})\s*시\s*([\d,]+)\s*(건|대|명)")
 
     def read_pairs(section):
         pairs = {}
@@ -174,14 +174,46 @@ def subway_hourly():
     except LiveDataError:
         return read_subway_hourly_snapshot(), True
 
+DEMO_SCENARIOS = {
+    "지하철 환승역": {
+        "metric": "승차 인원",
+        "source": ("서울시 실시간 승하차", SEOUL_CITY_API),
+        "usage": (
+            "2026-12-07 가상 환승역 승차 인원: 07시 420명, 08시 900명, 09시 510명\n"
+            "가상 최근 6개월 같은 요일 시간대별 평균: 07시 400명, 08시 600명, 09시 500명"
+        ),
+        "memo": "가상 상황입니다. 07시 50분부터 인근 버스가 우회 운행한다는 안내가 게시됐습니다.",
+        "hypothesis": "버스 우회 안내 이후 일부 승객이 지하철로 이동했을 가능성이 있습니다.",
+        "verify": "실제 버스 우회 운행 시각과 환승역의 분 단위 승차 기록을 대조합니다.",
+        "scope": "공식 실시간 자료는 권역별 승하차 범위이며, 예시의 시간대별 인원과 비교 기준은 가상입니다.",
+    },
+    "응급실": {
+        "metric": "응급실 내원 건수",
+        "source": ("국립중앙의료원 가용병상 API", NEMC_BEDS),
+        "usage": (
+            "2026-12-04 가상 응급실 내원 건수: 19시 17건, 20시 31건, 21시 20건\n"
+            "가상 최근 6개월 같은 요일 시간대별 평균: 19시 16건, 20시 18건, 21시 19건"
+        ),
+        "memo": "가상 상황입니다. 인근 야간 진료소가 20시에 접수를 마감한다는 공지가 있었습니다.",
+        "hypothesis": "야간 진료소 접수가 끝난 뒤 일부 환자가 응급실을 찾았을 가능성이 있습니다.",
+        "verify": "진료소의 실제 접수 종료 시각과 익명화된 응급실 시간대별 내원 경로 집계를 확인합니다.",
+        "scope": "공식 실시간 자료는 가용병상이며, 예시의 내원 건수와 비교 기준은 가상입니다.",
+    },
+    "수능": {
+        "metric": "순찰차 배치",
+        "source": ("서울경찰청 공개 교통정보", SPATIC_DASHBOARD),
+        "usage": (
+            "2026-11-12 가상 수능일 순찰차 배치: 06시 2대, 07시 4대, 08시 5대, 09시 2대\n"
+            "가상 최근 6개월 같은 요일 시간대별 평균: 06시 2대, 07시 2대, 08시 2대, 09시 2대"
+        ),
+        "memo": "가상 상황입니다. 07시부터 모의 시험장 주변의 입실 차량 안내를 강화한다는 교통 지원 공지가 있었습니다.",
+        "hypothesis": "모의 시험장 차량 안내를 강화한 시간대라 순찰차 배치가 늘었을 가능성이 있습니다.",
+        "verify": "교통 지원 공지와 시간대별 배치 변경 이력을 대조해 배치가 늘어난 사유를 확인합니다.",
+        "scope": "서울경찰청은 교통정보를 공개합니다. 이 예시의 순찰차 배치 수와 비교 기준은 가상입니다.",
+    },
+}
+
 REFERENCE_EXAMPLES = {
-    "지하철 환승역": ("subway", "서울시 실시간 도시데이터", SEOUL_CITY_API,
-        "광화문·덕수궁 권역의 교통카드 집계입니다. 최근 5·10·30분은 서로 겹치는 구간입니다. "
-        "구간을 합산하거나 역 안에서 갈아탄 인원으로 해석하지 않습니다."),
-    "응급실": ("emergency", "국립중앙의료원", NEMC_BEDS,
-        "서울 중구 응급실 가용병상은 기관이 입력한 시각의 보고값입니다. 내원 건수나 환자 수용 확정 여부를 나타내지 않습니다."),
-    "수능": ("exam", "서울경찰청 교통정보센터", SPATIC_DASHBOARD,
-        "수능 당일의 도로통제와 교통량은 공식 공지를 확인합니다. 순찰차 배치 대수는 이 공개 자료에서 확인되지 않습니다."),
     "도심 상권": ("commerce", "서울시 실시간 상권현황", "https://data.seoul.go.kr/dataList/OA-22385/A/1/datasetView.do",
         "광화문·덕수궁 상권의 신한카드 결제 집계입니다. 결제 건수는 전체 카드 결제 건수나 매장 방문객 수와 다를 수 있습니다."),
     "관광 광장": ("plaza", "서울시 실시간 도시데이터", SEOUL_LIVE_MAP,
@@ -204,16 +236,8 @@ def load_reference_example(label):
     checked_at = datetime.now(KST)
     status = "공식 응답에 표시할 수치가 없습니다."
     try:
-        if kind == "exam":
-            status = "주제에 해당하는 공개 실시간 배치 대수 없음"
-        elif kind == "emergency":
-            if key := emergency_service_key():
-                rows, checked_at = emergency_live(key)
-            else:
-                status = "가용병상 API 연결 미설정"
-        else:
-            snapshot, checked_at = seoul_live()
-            rows = snapshot[kind]
+        snapshot, checked_at = seoul_live()
+        rows = snapshot[kind]
     except LiveDataError as error:
         status = str(error)
 
@@ -228,6 +252,15 @@ def load_reference_example(label):
     st.session_state["usage_input"] = usage
     st.session_state["memo_input"] = f"{interpretation}\n출처: {source} · {url}"
     st.session_state["reference_usage"] = usage
+    st.session_state.pop("active_demo", None)
+
+
+def load_demo(label):
+    demo = DEMO_SCENARIOS[label]
+    st.session_state["usage_input"] = demo["usage"]
+    st.session_state["memo_input"] = demo["memo"]
+    st.session_state["active_demo"] = label
+    st.session_state.pop("reference_usage", None)
 
 
 @st.fragment(run_every="2m")
@@ -339,11 +372,15 @@ if not os.getenv("UPSTAGE_API_KEY"):
     st.warning("API 키가 없습니다. " + KEY_HELP)
 
 show_official_data()
-st.subheader("공식 자료 예시 불러오기")
-st.caption("버튼을 누르면 해당 환경의 조회값과 해석 메모가 두 입력 칸에 들어갑니다. 수치가 제공되지 않는 항목은 상태와 출처를 표시합니다.")
-for column, label in zip(st.columns(len(REFERENCE_EXAMPLES)), REFERENCE_EXAMPLES):
-    if column.button(label, key=f"reference_{REFERENCE_EXAMPLES[label][0]}"):
-        load_reference_example(label)
+st.subheader("분석 예시 불러오기")
+st.caption("지하철 환승역·응급실·수능은 날짜별 가상 수치와 최근 6개월 가상 기준을 넣습니다. 도심 상권·관광 광장은 공식 실시간 조회값을 넣습니다.")
+example_labels = [*DEMO_SCENARIOS, *REFERENCE_EXAMPLES]
+for column, label in zip(st.columns(len(example_labels)), example_labels):
+    if column.button(label, key=f"example_{label}"):
+        if label in DEMO_SCENARIOS:
+            load_demo(label)
+        else:
+            load_reference_example(label)
 
 st.subheader("날짜별 데이터와 참고 메모")
 
@@ -360,24 +397,30 @@ memo = st.text_area(
     height=160,
 )
 
+demo = DEMO_SCENARIOS.get(st.session_state.get("active_demo"))
+if demo and usage_text == demo["usage"]:
+    st.caption(f"가상 분석 예시 · {demo['scope']} [관련 공식 자료]({demo['source'][1]})")
+
 if st.button("변동 분석하기", type="primary"):
     if not usage_text.strip() and not memo.strip():
         st.info("이용량 데이터와 참고 메모를 입력해 주세요.")  # 빈 입력은 호출하지 않습니다
     elif usage_text == st.session_state.get("reference_usage"):
         st.info("이 예시는 현재 조회값과 해석 메모입니다. 서울역 1호선의 과거 시간대별 비교는 위의 ‘공식 자료로 시간대별 비교’에서 볼 수 있습니다.")
     else:
-        unit = "대" if re.search(r"\d{1,2}\s*시\s*[\d,]+\s*대", usage_text) else "건"
+        unit_match = re.search(r"\d{1,2}\s*시\s*[\d,]+\s*(건|대|명)", usage_text)
+        unit = unit_match.group(1) if unit_match else "건"
         try:
             date, actual, baseline = parse_usage_data(usage_text, unit)
         except ValueError:
             st.info(
                 "날짜가 포함된 실제 이용량과 시간대별 비교 기준을 입력해 주세요. "
-                "시간은 ‘시’로 적고, 실제값과 비교 기준은 ‘건’ 또는 ‘대’ 중 같은 단위로 적습니다. "
+                "시간은 ‘시’로 적고, 실제값과 비교 기준에는 ‘건’, ‘대’, ‘명’ 중 같은 단위를 사용합니다. "
                 "현재 입력만으로는 시계열 변동을 판단할 수 없습니다."
             )
         else:
             threshold = 25
-            actual_column = "순찰차 배치(대)" if unit == "대" else "실제 이용량(건)"
+            metric = demo["metric"] if demo and usage_text == demo["usage"] else "실제 수치"
+            actual_column = f"{metric}({unit})"
             baseline_column = f"비교 기준({unit})"
             rows = []
             for hour in sorted(actual):
@@ -394,8 +437,7 @@ if st.button("변동 분석하기", type="primary"):
                         else "일반"
                     )
                 row = {"날짜": date, "시간대": f"{hour:02d}:00", actual_column: value, baseline_column: reference}
-                if unit == "대":
-                    row["차이(대)"] = value - reference
+                row[f"차이({unit})"] = value - reference
                 row["변화율(%)"] = round(change_pct, 1) if change_pct is not None else "비교 불가"
                 row["변동"] = change_label
                 rows.append(row)
@@ -411,6 +453,16 @@ if st.button("변동 분석하기", type="primary"):
                 st.info("비교 기준 대비 25% 이상 급증하거나 급감한 시간대가 없습니다.")
             elif not memo.strip():
                 st.info("큰 변동 구간은 찾았습니다. 원인 가설을 살펴보려면 참고 메모도 입력해 주세요.")
+            elif demo and usage_text == demo["usage"] and memo == demo["memo"]:
+                st.subheader("원인 가설과 추가 확인 자료")
+                for row in anomaly_rows:
+                    st.write(
+                        f"{row['시간대']} {row['변동']}: 기준 {row[baseline_column]:,}{unit}, "
+                        f"당일 {row[actual_column]:,}{unit} ({row['변화율(%)']:+.1f}%)"
+                    )
+                st.markdown(f"**가능한 원인.** {demo['hypothesis']}")
+                st.markdown(f"**추가로 확인할 자료.** {demo['verify']}")
+                st.caption("가상 메모와 변동 시각의 관계를 바탕으로 한 가설입니다.")
             else:
                 anomaly_text = "\n".join(
                     f"{row['날짜']} {row['시간대']}: {actual_column} {row[actual_column]}{unit}, "
