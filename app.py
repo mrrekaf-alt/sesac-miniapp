@@ -27,8 +27,8 @@ KEY_HELP = ".env 파일에 UPSTAGE_API_KEY=키 한 줄을 적고 저장합니다
 
 
 # 바꿀 자리: 기능 함수 두 자리. 기능 1 은 예시입니다. 기능 2 는 같은 모양으로 이 아래에 만듭니다
-def parse_usage_data(text):
-    """실제값과 평균값이 함께 적힌 텍스트에서 날짜별 시간당 건수를 읽습니다."""
+def parse_usage_data(text, unit="건"):
+    """실제값과 평균값이 함께 적힌 텍스트에서 날짜별 시간당 수치를 읽습니다."""
     baseline_label = re.search(
         r"(?:최근.{0,50}?)?(?:비교\s*기준|평균)\s*[:：]?", text, flags=re.DOTALL
     )
@@ -41,11 +41,13 @@ def parse_usage_data(text):
     if len(dates) != 1:
         raise ValueError("분석할 날짜를 하나 입력해 주세요.")
 
-    pair_pattern = re.compile(r"(\d{1,2})\s*시\s*([\d,]+)\s*건")
+    pair_pattern = re.compile(r"(\d{1,2})\s*시\s*([\d,]+)\s*(건|대)")
 
     def read_pairs(section):
         pairs = {}
-        for hour_text, value_text in pair_pattern.findall(section):
+        for hour_text, value_text, item_unit in pair_pattern.findall(section):
+            if item_unit != unit:
+                raise ValueError("실제값과 비교 기준에 같은 단위를 사용해 주세요.")
             hour = int(hour_text)
             value = int(value_text.replace(",", ""))
             if not 0 <= hour <= 23 or hour in pairs:
@@ -167,14 +169,11 @@ EXAMPLES = [
     ),
     (
         "수능",
-        "2026-11-12 가상 시험장 인근 정류장 실제 이용량: 07시 180건, 08시 240건, "
-        "09시 55건, 17시 165건\n"
-        "최근 4주 같은 요일 평균: 07시 90건, 08시 120건, 09시 80건, 17시 95건",
-        "모의 수능 운영 자료입니다. 순찰차 대수는 가상 배치 계획입니다.\n"
-        "최초 메모: 오전 입실과 오후 퇴실 시간에 정류장 혼잡이 예상됨.\n"
-        "수정 메모: 07~08시 입실 지원과 17시 퇴실 지원을 늘리고 09시에는 인력을 재배치함.\n"
-        "순찰차 배치 계획(최초 → 수정): 07시 2대 → 3대(+1대), 08시 2대 → 4대(+2대), "
-        "09시 2대 → 1대(-1대), 17시 1대 → 3대(+2대).",
+        "2026-11-12 가상 시험일 시간대별 순찰차 배치 대수: 06시 2대, 07시 4대, "
+        "08시 5대, 09시 3대\n"
+        "최근 4주 같은 요일 평균: 06시 2대, 07시 2대, 08시 2대, 09시 2대",
+        "가상 모의 수능 상황입니다. 07시경 시험장 인근에서 살인 사건이 발생했습니다. "
+        "사건 전후 시간대의 순찰차 배치 대수를 평소의 같은 시간대와 비교합니다.",
     ),
 ]
 
@@ -220,16 +219,19 @@ if st.button("변동 분석하기", type="primary"):
     if not usage_text.strip() and not memo.strip():
         st.info("이용량 데이터와 참고 메모를 입력해 주세요.")  # 빈 입력은 호출하지 않습니다
     else:
+        unit = "대" if re.search(r"\d{1,2}\s*시\s*[\d,]+\s*대", usage_text) else "건"
         try:
-            date, actual, baseline = parse_usage_data(usage_text)
+            date, actual, baseline = parse_usage_data(usage_text, unit)
         except ValueError:
             st.info(
                 "날짜가 포함된 실제 이용량과 시간대별 비교 기준을 입력해 주세요. "
-                "예시 형식처럼 각 시간은 ‘시’, 이용량은 ‘건’으로 적습니다. "
+                "시간은 ‘시’로 적고, 실제값과 비교 기준은 ‘건’ 또는 ‘대’ 중 같은 단위로 적습니다. "
                 "현재 입력만으로는 시계열 변동을 판단할 수 없습니다."
             )
         else:
             threshold = 25
+            actual_column = "순찰차 배치(대)" if unit == "대" else "실제 이용량(건)"
+            baseline_column = f"비교 기준({unit})"
             rows = []
             for hour in sorted(actual):
                 reference = baseline[hour]
@@ -244,16 +246,12 @@ if st.button("변동 분석하기", type="primary"):
                         else "급감" if change_pct <= -threshold
                         else "일반"
                     )
-                rows.append(
-                    {
-                        "날짜": date,
-                        "시간대": f"{hour:02d}:00",
-                        "실제 이용량(건)": value,
-                        "비교 기준(건)": reference,
-                        "변화율(%)": round(change_pct, 1) if change_pct is not None else "비교 불가",
-                        "변동": change_label,
-                    }
-                )
+                row = {"날짜": date, "시간대": f"{hour:02d}:00", actual_column: value, baseline_column: reference}
+                if unit == "대":
+                    row["차이(대)"] = value - reference
+                row["변화율(%)"] = round(change_pct, 1) if change_pct is not None else "비교 불가"
+                row["변동"] = change_label
+                rows.append(row)
 
             st.subheader("시간대별 비교")
             st.caption("비교 기준 대비 25% 이상 증가하거나 감소한 시간대를 큰 변동으로 표시합니다.")
@@ -261,15 +259,15 @@ if st.button("변동 분석하기", type="primary"):
             anomaly_rows = [row for row in rows if row["변동"] in ("급증", "급감")]
             unavailable_rows = [row for row in rows if row["변동"] == "비교 불가"]
             if unavailable_rows:
-                st.info("비교 기준이 0건인 시간대는 변화율을 계산할 수 없어 변동 판정에서 제외했습니다.")
+                st.info(f"비교 기준이 0{unit}인 시간대는 변화율을 계산할 수 없어 변동 판정에서 제외했습니다.")
             if not anomaly_rows:
                 st.info("비교 기준 대비 25% 이상 급증하거나 급감한 시간대가 없습니다.")
             elif not memo.strip():
                 st.info("큰 변동 구간은 찾았습니다. 원인 가설을 살펴보려면 참고 메모도 입력해 주세요.")
             else:
                 anomaly_text = "\n".join(
-                    f"{row['날짜']} {row['시간대']}: 실제 {row['실제 이용량(건)']}건, "
-                    f"비교 기준 {row['비교 기준(건)']}건 ({row['변동']})"
+                    f"{row['날짜']} {row['시간대']}: {actual_column} {row[actual_column]}{unit}, "
+                    f"비교 기준 {row[baseline_column]}{unit} ({row['변동']})"
                     for row in anomaly_rows
                 )
                 answer = run_feature(feature_1, memo, anomaly_text)
