@@ -4,17 +4,99 @@ import calendar
 import csv
 import io
 from collections import defaultdict
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from statistics import mean
+from urllib.parse import quote, unquote
+from xml.etree import ElementTree
+from zoneinfo import ZoneInfo
+
+import requests
 
 
 SUBWAY_CATALOG = "https://data.seoul.go.kr/dataList/OA-12914/F/1/datasetView.do"
 SUBWAY_OPERATOR = "https://www.seoulmetro.co.kr/"
+SEOUL_CITY_API = "https://data.seoul.go.kr/dataList/OA-21285/A/1/datasetView.do"
+SEOUL_LIVE_AREA = "광화문·덕수궁"
+SEOUL_LIVE_MAP = "https://data.seoul.go.kr/SeoulRtd/"
 NEMC_DASHBOARD = "https://dw.nemc.or.kr/nemcMonitoring/mainmgr/Main.do"
 NEMC_BEDS = "https://www.data.go.kr/data/15000563/openapi.do"
 SPATIC_DASHBOARD = "https://www.spatic.go.kr/spatic/main/index.do"
+SPATIC_TRAFFIC = "https://www.spatic.go.kr/spatic/main/trafficlist.do"
 SUBWAY_SNAPSHOT = Path(__file__).resolve().parent / "data" / "seoul_station_monthly.csv"
+KST = ZoneInfo("Asia/Seoul")
+
+
+class LiveDataError(Exception):
+    """공개 데이터 요청 또는 응답을 처리할 수 없을 때 사용합니다."""
+
+
+def _get_xml(url, params=None):
+    try:
+        response = requests.get(url, params=params, timeout=(4, 10))
+        response.raise_for_status()
+        return ElementTree.fromstring(response.content)
+    except (requests.RequestException, ElementTree.ParseError):
+        raise LiveDataError("공식 자료를 불러오지 못했습니다. 잠시 뒤 다시 조회해 주세요.") from None
+
+
+def _nonnegative_int(value):
+    try:
+        number = int(value)
+        return number if number >= 0 else None
+    except (TypeError, ValueError):
+        return None
+
+
+def fetch_subway_live():
+    # 서울시 명세에 공개된 샘플 조회입니다. 등록된 계정 키는 전송하지 않습니다.
+    area = quote(SEOUL_LIVE_AREA, safe="")
+    root = _get_xml(f"http://openapi.seoul.go.kr:8088/sample/xml/citydata/1/5/{area}")
+    if root.findtext(".//AREA_NM") != SEOUL_LIVE_AREA:
+        raise LiveDataError("광화문·덕수궁 권역 응답을 확인할 수 없습니다.")
+    entry = root.find(".//LIVE_SUB_PPLTN")
+    if entry is None:
+        return [], datetime.now(KST)
+
+    def band(prefix):
+        low = _nonnegative_int(entry.findtext(prefix + "_MIN"))
+        high = _nonnegative_int(entry.findtext(prefix + "_MAX"))
+        if low is None or high is None or low > high:
+            return None
+        return f"{low:,}~{high:,}"
+
+    rows = []
+    for minutes in (5, 10, 30):
+        boarding = band(f"SUB_{minutes}WTHN_GTON_PPLTN")
+        alighting = band(f"SUB_{minutes}WTHN_GTOFF_PPLTN")
+        if boarding is not None or alighting is not None:
+            rows.append({"집계 구간": f"최근 {minutes}분", "승차(명)": boarding, "하차(명)": alighting})
+    return rows, datetime.now(KST)
+
+
+def fetch_emergency_beds(service_key):
+    root = _get_xml(
+        "https://apis.data.go.kr/B552657/ErmctInfoInqireService/getEmrrmRltmUsefulSckbdInfoInqire",
+        params={"serviceKey": unquote(service_key), "STAGE1": "서울특별시", "STAGE2": "중구", "pageNo": 1, "numOfRows": 100},
+    )
+    if root.findtext(".//resultCode") not in {"0", "00", "0000"}:
+        raise LiveDataError("국립중앙의료원 API 응답을 확인할 수 없습니다. 발급 상태와 서비스 이용 승인을 확인해 주세요.")
+    rows = []
+    for item in root.findall(".//item"):
+        name = item.findtext("dutyName")
+        if not name:
+            continue
+        raw_time = item.findtext("hvidate")
+        try:
+            updated_at = datetime.strptime(raw_time, "%Y%m%d%H%M%S").strftime("%Y-%m-%d %H:%M:%S")
+        except (TypeError, ValueError):
+            updated_at = None
+        rows.append({
+            "응급의료기관": name,
+            "가용병상(개)": _nonnegative_int(item.findtext("hvec")),
+            "기관 입력 시각(KST)": updated_at,
+        })
+    return rows, datetime.now(KST)
 
 
 def six_months_before(day):

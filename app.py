@@ -11,10 +11,17 @@ from dotenv import load_dotenv
 from official_data import (
     NEMC_BEDS,
     NEMC_DASHBOARD,
+    SEOUL_CITY_API,
+    SEOUL_LIVE_AREA,
+    SEOUL_LIVE_MAP,
     SPATIC_DASHBOARD,
+    SPATIC_TRAFFIC,
     SUBWAY_CATALOG,
     SUBWAY_OPERATOR,
+    LiveDataError,
     compare_hourly,
+    fetch_emergency_beds,
+    fetch_subway_live,
     read_hourly_csv,
     read_subway_snapshot,
 )
@@ -152,10 +159,62 @@ def run_feature(feature, *inputs):
 
 load_dotenv(".env", override=True)  # 화면을 다시 그릴 때마다 .env 를 다시 읽습니다
 
+subway_live = st.cache_data(ttl=120, show_spinner=False)(fetch_subway_live)
+emergency_live = st.cache_data(ttl=120, show_spinner=False)(fetch_emergency_beds)
+
+
+def show_subway_live():
+    st.markdown(f"**{SEOUL_LIVE_AREA} 실시간 승하차** · [서울시 API]({SEOUL_CITY_API}) · [실시간 지도]({SEOUL_LIVE_MAP})")
+    st.caption("권역 안의 지하철역을 합산한 서울시 공개 표본입니다. 수치는 인원 범위이며, 역 안의 환승 인원을 별도로 집계하지 않습니다.")
+    st.button("서울시 자료 다시 조회", key="reload_subway")
+    try:
+        rows, fetched_at = subway_live()
+    except LiveDataError as error:
+        st.warning(str(error))
+        return
+    st.caption(f"조회 시각 {fetched_at:%Y-%m-%d %H:%M:%S} KST · 같은 요청은 최대 2분간 재사용")
+    if rows:
+        st.dataframe(rows, hide_index=True)
+    else:
+        st.info("현재 응답에 승하차 수치가 없습니다.")
+
+
+def show_emergency_live():
+    st.markdown(f"**서울 중구 응급실 가용병상** · [중앙응급의료센터 모니터링]({NEMC_DASHBOARD}) · [공공데이터포털 API]({NEMC_BEDS})")
+    st.caption("가용병상은 현재 내원 건수나 실제 수용 확정 여부와 다릅니다. 실시간 내원 건수의 공개 경로는 확인되지 않았습니다.")
+    key = os.getenv("NEMC_SERVICE_KEY")
+    if not key:
+        try:
+            key = st.secrets.get("NEMC_SERVICE_KEY")
+        except FileNotFoundError:
+            key = None
+    if not key:
+        st.info("국립중앙의료원 API 연결이 아직 설정되지 않았습니다. 위 공식 사이트에서 제공 정보를 확인할 수 있습니다.")
+        return
+    st.button("가용병상 다시 조회", key="reload_emergency")
+    try:
+        rows, fetched_at = emergency_live(key)
+    except LiveDataError as error:
+        st.warning(str(error))
+        return
+    st.caption(f"조회 시각 {fetched_at:%Y-%m-%d %H:%M:%S} KST · 기관이 입력한 시각은 표에 별도 표시")
+    if rows:
+        st.dataframe(rows, hide_index=True)
+    else:
+        st.info("현재 응답에 해당 지역의 병상 수치가 없습니다.")
+
+
+def show_exam_sources():
+    st.markdown(f"[서울경찰청 교통정보센터]({SPATIC_DASHBOARD}) · [공개 교통량 정보]({SPATIC_TRAFFIC})")
+    st.info("교통량과 통제 정보는 공식 사이트에서 확인할 수 있습니다. 수능 당일 순찰차 배치 대수는 공개 실시간 수치가 확인되지 않아 표시하지 않습니다.")
+
+
 def show_official_data():
     st.subheader("공식 자료 · 최근 6개월 비교")
     subway, emergency, exam = st.tabs(["지하철 환승역", "응급실", "수능"])
     with subway:
+        show_subway_live()
+        st.markdown("**서울역 1호선 공개 집계 · 6개월**")
         st.markdown(f"[서울교통공사]({SUBWAY_OPERATOR}) · [서울 열린데이터광장 승하차 원자료]({SUBWAY_CATALOG})")
         records = read_subway_snapshot()
         if records:
@@ -167,11 +226,9 @@ def show_official_data():
             st.dataframe(records, hide_index=True)
         st.info("공개 집계로 기록된 기간을 보여줍니다. 실시간 환승 인원은 이 자료에서 제공하지 않습니다.")
     with emergency:
-        st.markdown(f"[중앙응급의료센터 모니터링]({NEMC_DASHBOARD}) · [실시간 가용병상 API 안내]({NEMC_BEDS})")
-        st.info("실시간 가용병상은 내원 건수와 다른 지표입니다. 시간대별 실시간 내원 건수와 6개월 원자료의 공개 경로는 확인되지 않았습니다.")
+        show_emergency_live()
     with exam:
-        st.markdown(f"[서울경찰청 교통정보센터]({SPATIC_DASHBOARD})")
-        st.info("공개 교통정보에서 확인할 수 있는 항목은 교통량과 통제 정보입니다. 수능일 시간대별 순찰차 배치 대수는 공개 수치가 확인되지 않아 비교 표를 표시하지 않습니다.")
+        show_exam_sources()
 
     with st.expander("공식 집계 CSV로 시간대별 비교"):
         st.caption("권한이 있는 집계 자료를 올려 주세요. 열 이름은 날짜, 시간, 수치입니다. 날짜는 YYYY-MM-DD, 시간은 0~23, 수치는 음이 아닌 정수를 사용합니다.")
@@ -193,6 +250,15 @@ def show_official_data():
 
 # 바꿀 자리: 화면 글(탭 제목, 제목, 설명, 입력 칸 이름, 버튼 글자, 안내 문장)
 st.set_page_config(page_title="시간대별 이용량 변동 분석")
+live_panel = {
+    "subway": show_subway_live,
+    "emergency": show_emergency_live,
+    "exam": show_exam_sources,
+}.get(st.query_params.get("live"))
+if live_panel:
+    live_panel()
+    st.stop()
+
 st.title("시간대별 이용량 변동 분석")
 st.write(
     "날짜, 시간대별 실제 이용량과 비교 기준을 입력하면 큰 변동 구간을 표시합니다. "
