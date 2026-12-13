@@ -17,7 +17,8 @@ uv run streamlit run app.py
 | 파일 또는 폴더 | 하는 일 |
 |---|---|
 | [app.py](app.py) | Streamlit 화면을 구성하고 입력을 검증합니다. 시간대별 변화율을 계산하고 Solar의 설명을 표시합니다. |
-| [solar.py](solar.py) | `chat` 함수로 Upstage Solar API에 요청을 보내고 응답을 반환합니다. |
+| [solar.py](solar.py) | `invoke_solar` 함수에서 LangChain의 `ChatUpstage`로 Solar를 호출하고 응답 텍스트를 반환합니다. |
+| [analysis_result.py](analysis_result.py) | 원인 가설, 참고 메모 근거, 확인 자료의 응답 구조를 정의하고 검증합니다. |
 | [official_data.py](official_data.py), [data](data) | 서울역 공식 승하차 집계와 시간대별 공개 파일 자동 조회를 처리합니다. |
 | [requirements.md](requirements.md) | 앱 기획, 요구사항 10개, 테스트 입력 4개와 실행 결과를 담습니다. |
 | [test_app.py](test_app.py) | 빈 입력을 제외한 요구사항 사례를 화면 없이 실행하고, Solar 판정을 받아 표로 출력합니다. |
@@ -60,43 +61,30 @@ flowchart LR
     P --> C[비교 기준 대비 변화율 계산]
     C --> T[날짜·시간·실제값·비교값 표 표시]
     C -- 급증·급감 구간과 메모가 있음 --> F1[기능 1: 가능한 설명 요청]
-    F1 --> S1[solar.py의 chat 함수]
+    F1 --> S1[solar.py의 ChatUpstage 호출]
     S1 --> M1[Upstage Solar API]
     M1 --> R1[가능한 설명을 화면에 표시]
     R1 -- 기능 1의 응답이 표시되면 --> F2[기능 2: 가설별 확인 자료 요청]
-    F2 --> S2[solar.py의 chat 함수]
+    C -- 실제 자료 입력 모드에서 변동과 메모가 있음 --> F2
+    F2 --> S2[solar.py의 ChatUpstage 호출]
     S2 --> M2[Upstage Solar API]
-    M2 --> R2[가설과 추가 확인 자료를 화면에 표시]
+    M2 --> V2[analysis_result.py의 응답 스키마로 검증]
+    V2 --> R2[가설·메모 근거·확인 자료를 항목별로 표시]
     P -- 입력이 비었거나 형식이 맞지 않음 --> G[자료 입력 안내]
     C -- 큰 변동이 없거나 메모가 없음 --> G2[판정 또는 메모 안내]
 ```
 
 - `app.py`가 입력을 검증하고 시간대별 변화율과 급증·급감 구간을 계산한 뒤 결과 표를 그립니다. 분석에 필요한 입력이 없으면 안내하고 Solar를 호출하지 않습니다.
-- 이상 구간과 참고 메모가 있으면 `app.py`의 기능 1과 기능 2가 각각 `solar.py`의 `chat` 함수를 거쳐 Solar에 요청합니다. 기능 2는 기능 1의 답변이 돌아온 뒤 실행됩니다.
-- `solar.py`는 Solar API에 요청을 보내고 응답을 돌려주는 역할을 합니다. 받은 답은 `app.py`가 화면에 표시합니다.
+- 일반 입력에서는 기능 1의 요약을 먼저 표시한 뒤 기능 2의 상세 가설을 보여 줍니다. 실제 자료 입력 모드에서는 앱이 계산한 비교 결과를 표시하고 기능 2를 호출합니다.
+- 두 기능은 `solar.py`의 `invoke_solar`로 `ChatUpstage`를 호출합니다. 기능 2는 응답을 가설 스키마로 검증한 뒤 항목별로 표시합니다.
 
 ### 핵심 AI 코드
 
-`app.py`의 `feature_2`는 앱이 계산한 변동 구간과 사용자가 입력한 참고 메모를 Solar에 전달합니다. 아래는 메시지를 구성하고 응답을 반환하는 부분입니다.
-
-```python
-    messages = [
-        {"role": "system", "content": system_prompt},
-        {
-            "role": "user",
-            "content": (
-                f"앱에서 비교 기준에 따라 검출한 변동 구간:\n{anomalies}\n\n"
-                f"사용자가 입력한 참고 메모:\n{memo}"
-            ),
-        },
-    ]
-    result = chat(messages, model=MODEL, temperature=TEMPERATURE, max_tokens=MAX_TOKENS)
-    return result["choices"][0]["message"]["content"]
-```
+`app.py`의 `feature_1`은 관측된 변동, 메모 기반 가설, 추가 확인 자료 순서로 요약을 요청합니다. `feature_2`는 같은 입력에서 가설별로 `cause`(가능한 원인), `memo_evidence`(참고 메모 근거), `verification_data`(추가 확인 자료)를 JSON으로 받습니다. `CauseAnalysis.model_validate_json()`으로 응답을 검증한 뒤 화면에 표시합니다.
 
 - 시스템 프롬프트는 메모의 단서와 연결된 원인을 가설로 표현하고, 가설별로 확인할 자료를 제시하라고 요청합니다. 인과관계를 단정하거나 입력에 없는 사실을 추가하지 않도록 지시합니다.
 - 사용자 메시지에는 급증·급감 구간의 날짜, 시간, 실제 이용량과 비교 기준, 참고 메모가 들어갑니다. 날짜와 수치를 비교하는 작업은 `app.py`에서 처리합니다.
-- Solar의 응답은 화면의 **원인 가설과 검증할 데이터**에 표시됩니다. 빈 응답에는 다시 시도하라는 안내가 나옵니다. 프롬프트의 준수 여부는 아래 자가 채점에 기록했습니다.
+- 근거가 부족하면 필요한 메모나 데이터를 안내합니다. 응답이 비어 있거나 스키마에 맞지 않으면 다시 시도하라는 안내가 나옵니다.
 
 ### 테스트 결과
 
@@ -135,12 +123,22 @@ flowchart LR
 - [v] 아래 "프롬프트와 수정 이력" 표에 기록이 쌓였습니다
 - [ ] 저장소에 API 키가 없습니다
 
+## STEP 2 기법 적용
+
+- **적용한 기법** — LangChain 호출(ChatUpstage), 프롬프트 엔지니어링, 구조화 출력
+- **적용한 곳(파일과 함수)** — `solar.py`의 `invoke_solar()`에서 ChatUpstage로 호출합니다. `app.py`의 `feature_1()`은 역할·배경·할 일·출력 형식·예시로 나눈 프롬프트를 사용합니다. `feature_2()`는 `analysis_result.py`의 `CauseAnalysis`로 JSON 응답을 검증하고, `show_cause_analysis()`가 결과를 표시합니다.
+- **달라진 점** — 첫 분석은 날짜·시간과 실제값·비교값을 관측 결과로 보여 주고, 메모에서 나온 가설을 따로 설명합니다. 상세 분석은 각 가설을 **가능한 원인**, **참고 메모 근거**, **추가 확인 자료**로 나눠 보여 줍니다. 예를 들어 메모에 폭우와 버스 지연이 모두 있다면, 각 단서에 대응하는 가설과 강수량·버스 운행 기록을 각각 확인할 수 있습니다. 근거가 부족한 응답에는 필요한 입력을 안내합니다.
+
+일반 입력과 실제 자료 입력 화면의 결과 표시, 응답 형식 오류 안내, 자동 판정 스크립트는 모의 응답으로 확인했습니다.
+
 ## 프롬프트와 수정 이력
 
 Codex 가 파일을 바꿀 때마다 아래 표에 한 줄씩 더합니다(AGENTS.md 의 README 자동 기록 규칙).
 
 | 날짜 | 받은 요청 | 바꾼 파일 | 바꾼 내용 |
 |---|---|---|---|
+| 2026-12-13 | STEP 2 기법 두 가지 적용 및 README 업데이트 | app.py, analysis_result.py, test_app.py, pyproject.toml, uv.lock, README.md | 분석 프롬프트를 항목별로 구성하고 가설 응답을 구조화해 화면에 표시 |
+| 2026-12-13 | Solar 호출을 LangChain의 ChatUpstage로 변경 | app.py, solar.py, test_app.py, pyproject.toml, uv.lock, AGENTS.md, README.md | 앱의 두 기능과 자동 판정 스크립트에서 ChatUpstage 사용 |
 | 2026-12-07 | requirements.md를 바탕으로 주요 기능과 시스템 구조 작성 | README.md | 주요 기능 2가지와 Mermaid 시스템 흐름도 작성 |
 | 2026-12-07 | requirements.md의 테스트 결과를 README에 반영 | README.md | 실행 시각, 사례별 판정과 근거 기록 |
 | 2026-12-07 | 제출 전 확인에서 완료된 항목 표시 | README.md | 확인된 항목 4개에 `[v]` 표시 |

@@ -1,6 +1,7 @@
 """requirements.md의 비어 있지 않은 사례를 Solar로 실행·판정합니다."""
 
 import ast
+import json
 import os
 import re
 import sys
@@ -10,7 +11,8 @@ from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
 
-from solar import chat
+from analysis_result import CauseAnalysis
+from solar import invoke_solar
 
 ROOT = Path(__file__).resolve().parent
 REQUIREMENTS_PATH = ROOT / "requirements.md"
@@ -78,17 +80,15 @@ def load_app_feature(feature_name):
     if not any(isinstance(node, ast.FunctionDef) and node.name == feature_name for node in selected):
         return None
 
-    namespace = {"chat": chat, "re": re}
+    namespace = {"CauseAnalysis": CauseAnalysis, "invoke_solar": invoke_solar, "json": json, "re": re}
     code = compile(ast.Module(body=selected, type_ignores=[]), str(APP_PATH), "exec")
     exec(code, namespace)
     return namespace
 
 
-def response_text(result):
-    return result["choices"][0]["message"]["content"].strip()
-
-
 def evaluate_answer(case, answer, model):
+    if isinstance(answer, CauseAnalysis):
+        answer = answer.model_dump_json()
     messages = [
         {
             "role": "system",
@@ -108,8 +108,7 @@ def evaluate_answer(case, answer, model):
             ),
         },
     ]
-    result = chat(messages, model=model, temperature=0.0, max_tokens=300)
-    raw = response_text(result)
+    raw = invoke_solar(messages, model=model, temperature=0.0, max_tokens=300)
     verdict_match = re.search(r"판정\s*[:：]\s*(예|아니요)", raw)
     reason_match = re.search(r"근거\s*[:：]\s*(.*)", raw)
     if not verdict_match:
