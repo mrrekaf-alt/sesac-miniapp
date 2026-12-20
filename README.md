@@ -4,7 +4,7 @@
 
 ## 공개 URL
 
-[Streamlit 미니앱](https://sesac-miniapp.streamlit.app/) · [Vercel 발표 자료](https://presentation-sigma-puce-13.vercel.app/)
+[Streamlit 미니앱](https://sesac-miniapp.streamlit.app/) · [문서 질문 바로가기](https://sesac-miniapp.streamlit.app/?view=문서%20질문) · [Vercel 발표 자료](https://presentation-sigma-puce-13.vercel.app/)
 
 로컬에서 실행하려면 프로젝트 폴더에서 다음 명령을 실행한 뒤 터미널에 표시되는 주소를 엽니다.
 
@@ -17,6 +17,7 @@ uv run streamlit run app.py
 | 파일 또는 폴더 | 하는 일 |
 |---|---|
 | [app.py](app.py) | Streamlit 화면을 구성하고 입력을 검증합니다. 시간대별 변화율을 계산하고 Solar의 설명을 표시합니다. |
+| [usage_rag.py](usage_rag.py) | 안내서를 문단으로 나눠 Supabase에 저장하고, 질문에 가까운 문단을 검색해 답변을 원문과 대조합니다. |
 | [solar.py](solar.py) | `invoke_solar` 함수에서 LangChain의 `ChatUpstage`로 Solar를 호출하고 응답 텍스트를 반환합니다. |
 | [analysis_result.py](analysis_result.py) | 원인 가설, 참고 메모 근거, 확인 자료의 응답 구조를 정의하고 검증합니다. |
 | [official_data.py](official_data.py), [data](data) | 서울역 공식 승하차 집계와 시간대별 공개 파일 자동 조회를 처리합니다. |
@@ -131,12 +132,48 @@ flowchart LR
 
 일반 입력과 실제 자료 입력 화면의 결과 표시, 응답 형식 오류 안내, 자동 판정 스크립트는 모의 응답으로 확인했습니다.
 
+## RAG 적용
+
+**문서 질문**에서 급증과 급감의 기준, 비교할 수 없는 시간대, 메모를 해석하는 방법을 물어볼 수 있습니다. [이용량 분석 안내서](data/usage_guide.txt)는 이 앱의 계산 방식과 자료 범위를 바탕으로 직접 작성했습니다.
+
+- 적재한 문서는 `data/usage_guide.txt`입니다.
+- 청크 개수는 **6개**입니다. 빈 줄로 문단을 나누고 첫 문단부터 1번을 부여했습니다.
+- `solar-embedding-2`로 만든 벡터를 Supabase의 `chunks` 테이블에 저장했습니다. 문서 식별자 `sesac-miniapp-usage-v3`와 문서 종류 `이용량 분석 안내서`로 검색 범위를 제한합니다.
+- 질문과 가까운 문단 3개를 검색하면 Solar가 답에 해당하는 문장을 고릅니다. 앱은 문단 번호와 인용문을 원문과 대조합니다. 직접적인 근거가 없으면 답을 찾지 못했다고 알리고 원문과 공식 안내를 확인하도록 안내합니다.
+
+### 실행 화면
+
+로컬에서 Supabase에 연결해 질문 세 개를 각각 실행했습니다.
+
+**1. 급증과 급감은 몇 퍼센트부터인가요?** 문단 2에서 비교 기준보다 25% 이상 늘거나 줄 때의 판정을 확인했습니다.
+
+![답이 있는 질문 1. 급증과 급감의 기준과 근거 문단 2](images/rag-q1.png)
+
+**2. 비교 기준이 0이면 어떻게 표시하나요?** 문단 3에서 ‘비교 불가’로 표시하고 판정에서 제외한다는 근거를 확인했습니다.
+
+![답이 있는 질문 2. 비교 불가 표시와 근거 문단 3](images/rag-q2.png)
+
+**3. 서울역의 분실물 보관 기간은 며칠인가요?** 안내서에 해당 정보가 없어 보관 기간을 추측하지 않고 확인할 곳을 안내했습니다.
+
+![답이 없는 질문. 안내서에 근거가 없다는 안내](images/rag-q3.png)
+
+**막힌 곳**
+
+Solar가 문단 번호를 문자열로 돌려준 경우 숫자로 저장된 문단을 찾지 못했습니다. 응답의 문단 번호를 정수로 변환한 뒤 다시 대조해 해결했습니다.
+
+### 같은 안내서로 실행하기
+
+수업용 `chunks` 테이블이 있는 환경에서 `SUPABASE_DB_URL`과 `UPSTAGE_API_KEY`를 환경 변수로 설정한 뒤 `uv run python usage_rag.py`를 실행합니다. 같은 원문은 다시 적재해도 중복되지 않습니다. 앱은 `uv run streamlit run app.py`로 실행합니다.
+
+공개 앱은 Streamlit Secrets에서 같은 두 설정을 사용합니다. DB 연결이 없거나 검색에 실패하면 같은 원문을 앱에서 임베딩해 검색합니다. 답변 아래의 **검색 방식**에서 Supabase 사용 여부를 확인할 수 있습니다.
+
 ## 프롬프트와 수정 이력
 
 Codex 가 파일을 바꿀 때마다 아래 표에 한 줄씩 더합니다(AGENTS.md 의 README 자동 기록 규칙).
 
 | 날짜 | 받은 요청 | 바꾼 파일 | 바꾼 내용 |
 |---|---|---|---|
+| 2026-12-21 | 11일차 주말 과제 구현과 검증 | app.py, solar.py, usage_rag.py, data/usage_guide.txt, pyproject.toml, uv.lock, images/, test_usage_rag.py, README.md | 이용량 안내서 6개 문단을 적재하고 문서 검색과 원문 검증을 추가했습니다. 질문 3개의 실행 화면을 기록했습니다. |
 | 2026-12-13 | STEP 2 기법 두 가지 적용 및 README 업데이트 | app.py, analysis_result.py, test_app.py, pyproject.toml, uv.lock, README.md | 분석 프롬프트를 항목별로 구성하고 가설 응답을 구조화해 화면에 표시 |
 | 2026-12-13 | Solar 호출을 LangChain의 ChatUpstage로 변경 | app.py, solar.py, test_app.py, pyproject.toml, uv.lock, AGENTS.md, README.md | 앱의 두 기능과 자동 판정 스크립트에서 ChatUpstage 사용 |
 | 2026-12-07 | requirements.md를 바탕으로 주요 기능과 시스템 구조 작성 | README.md | 주요 기능 2가지와 Mermaid 시스템 흐름도 작성 |

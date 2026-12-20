@@ -30,6 +30,7 @@ from official_data import (
     read_subway_snapshot,
 )
 from solar import invoke_solar
+from usage_rag import DOC_TYPE, answer_question, paragraphs
 
 # 바꿀 자리: SYSTEM_PROMPT 와 생성 파라미터
 SYSTEM_PROMPT = """[역할]
@@ -418,6 +419,45 @@ def show_official_data():
     with exam:
         show_exam_sources()
 
+def show_guide():
+    texts = paragraphs()
+    st.title("분석 기준에 질문하기")
+    st.caption(f"{DOC_TYPE}  ·  문단 {len(texts)}개  ·  문서에 근거가 있는 내용만 답합니다.")
+    with st.form("guide"):
+        question = st.text_input(
+            "질문", max_chars=250, placeholder="급증과 급감은 몇 퍼센트부터인가요?"
+        )
+        submit = st.form_submit_button("질문하기", type="primary")
+    if submit:
+        if not question.strip():
+            st.info("안내서에서 확인하고 싶은 내용을 입력해 주세요.")
+        elif not os.getenv("UPSTAGE_API_KEY"):
+            st.warning("지금은 자동 답변을 사용할 수 없습니다. 아래에서 안내서 원문을 확인해 주세요.")
+        else:
+            try:
+                with st.spinner("질문과 가까운 문단을 찾고 있습니다."):
+                    result, source = answer_question(question)
+            except (APIError, ValueError, KeyError, TypeError, AttributeError, IndexError):
+                st.warning("답변을 확인하지 못했습니다. 다시 시도하거나 아래 안내서 원문을 확인해 주세요.")
+            else:
+                st.subheader("답변")
+                if result:
+                    answer, number, body = result
+                    st.success(answer)
+                    st.subheader("근거")
+                    with st.container(border=True):
+                        st.badge(f"문단 {number}", color="blue")
+                        st.write(body)
+                else:
+                    st.warning("안내서에서 답을 찾지 못했습니다. 아래 원문이나 해당 기관의 공식 안내를 확인해 주세요.")
+                    st.subheader("근거")
+                    st.caption("질문에 직접 답하는 문단이 없습니다.")
+                st.caption(f"검색 방식 · {source}")
+    with st.expander("안내서 원문 보기"):
+        for number, body in enumerate(texts, 1):
+            st.markdown(f"**문단 {number}**  \n{body}")
+
+
 # 바꿀 자리: 화면 글(탭 제목, 제목, 설명, 입력 칸 이름, 버튼 글자, 안내 문장)
 st.set_page_config(page_title="시간대별 이용량 변동 분석")
 live_panel = {
@@ -427,6 +467,14 @@ live_panel = {
 }.get(st.query_params.get("live"))
 if live_panel:
     live_panel()
+    st.stop()
+
+view = st.segmented_control(
+    "메뉴", ["이용량 분석", "문서 질문"], default="이용량 분석",
+    key="view", bind="query-params", label_visibility="collapsed",
+)
+if view == "문서 질문":
+    show_guide()
     st.stop()
 
 st.title("시간대별 이용량 변동 분석")
@@ -463,12 +511,14 @@ if selected_label.endswith(("응급실", "수능")):
 usage_text = st.text_area(
     "날짜별 이용량 데이터",
     key="usage_input",
+    persist_state="page",
     placeholder="날짜와 실제 이용량, 최근 6개월 같은 요일의 시간대별 비교 기준을 적어 주세요.",
     height=150,
 )
 memo = st.text_area(
     "참고 메모",
     key="memo_input",
+    persist_state="page",
     placeholder="공식 공지, 행사, 운영 변경 등 확인된 참고 사항을 적어 주세요.",
     height=160,
 )
