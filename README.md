@@ -38,9 +38,11 @@ uv run python -X utf8 test_wiki_live.py
 
 ### 위키 연동 테스트 결과 — 2026-12-28T00:56:43+09:00
 
-- 외부 호출 없는 단위·화면·기존 문서 질문 회귀 검사: **26개 통과**.
+- 외부 호출 없는 단위·화면·기존 문서 질문 회귀 검사: **27개 통과**. 배포 환경의 API 오류 상태 표시와 응답 본문 비노출 검사까지 포함합니다.
 - 실제 Solar API와 Streamlit AppTest 검사: **4개 통과**.
-- 실제 브라우저에서 Python/R 질문의 답변, 호출 도구, 참고 파일과 출처 링크 표시를 확인했습니다.
+- 로컬 앱의 실제 브라우저에서 Python/R 질문의 답변, 호출 도구, 참고 파일과 출처 링크 표시를 확인했습니다.
+
+공개 Streamlit 앱에는 새 메뉴가 반영되었습니다. 배포 환경에서 답변 요청이 실패해 API 오류와 위키 근거 검증 오류를 구분하도록 보완했으며, 공개 앱의 답변 성공 여부는 추가 확인 중입니다.
 
 | 실제 호출 사례 | 도구 호출 | 결과 |
 |---|---|---|
@@ -221,6 +223,7 @@ Codex 가 파일을 바꿀 때마다 아래 표에 한 줄씩 더합니다(AGENT
 
 | 날짜 | 받은 요청 | 바꾼 파일 | 바꾼 내용 |
 |---|---|---|---|
+| 2026-12-28 | 채용 공고 위키 질문 연동, 테스트와 GitHub 업로드 | app.py, solar.py, wiki_agent.py, wiki/, raw/, wiki_snapshot.json, .gitattributes, test_wiki_agent.py, test_wiki_live.py, wiki_live_results.json, images/wiki-question-result.png, requirements.md, test_log.md, README.md | 조건부 실제 도구 호출, 출처 검증과 문서 표시를 추가하고 자동 27건·실호출 4건을 검증했습니다. 배포 오류 안내를 구분했습니다. |
 | 2026-12-21 | 11일차 주말 과제 구현과 검증 | app.py, solar.py, usage_rag.py, data/usage_guide.txt, pyproject.toml, uv.lock, images/, test_usage_rag.py, README.md | 이용량 안내서 6개 문단을 적재하고 문서 검색과 원문 검증을 추가했습니다. 질문 3개의 실행 화면을 기록했습니다. |
 | 2026-12-13 | STEP 2 기법 두 가지 적용 및 README 업데이트 | app.py, analysis_result.py, test_app.py, pyproject.toml, uv.lock, README.md | 분석 프롬프트를 항목별로 구성하고 가설 응답을 구조화해 화면에 표시 |
 | 2026-12-13 | Solar 호출을 LangChain의 ChatUpstage로 변경 | app.py, solar.py, test_app.py, pyproject.toml, uv.lock, AGENTS.md, README.md | 앱의 두 기능과 자동 판정 스크립트에서 ChatUpstage 사용 |

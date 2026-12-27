@@ -9,6 +9,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import httpx
+from openai import APIStatusError
 from streamlit.testing.v1 import AppTest
 
 import solar
@@ -213,6 +215,18 @@ class WikiScreenTest(unittest.TestCase):
         screen.button[0].click().run()
         self.assertFalse(screen.exception)
         self.assertTrue(screen.warning)
+        self.assertNotIn("job_wiki_answer", screen.session_state)
+
+    @patch("wiki_agent.answer_wiki_question")
+    def test_api_failure_shows_status_without_exposing_response(self, answer):
+        response = httpx.Response(401, request=httpx.Request("POST", "https://example.invalid"))
+        answer.side_effect = APIStatusError("비공개_응답_본문", response=response, body={"비공개": "값"})
+        screen = self.screen()
+        screen.text_input[0].set_value("SQL 요건은?")
+        screen.button[0].click().run()
+        self.assertFalse(screen.exception)
+        self.assertIn("401", screen.warning[0].value)
+        self.assertNotIn("비공개", screen.warning[0].value)
         self.assertNotIn("job_wiki_answer", screen.session_state)
 
     def test_existing_document_menu_still_opens(self):

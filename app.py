@@ -478,7 +478,11 @@ def show_job_wiki():
             try:
                 with st.spinner("질문에 필요한 위키 문서를 확인하고 있습니다."):
                     st.session_state["job_wiki_answer"] = answer_wiki_question(question, model=MODEL)
-            except (APIError, WikiError, OSError, KeyError, TypeError, AttributeError):
+            except APIError as error:
+                st.warning(error_text(error))
+            except WikiError as error:
+                st.warning(f"{error} 잠시 뒤 다시 질문하거나 아래 위키 문서를 확인해 주세요.")
+            except (OSError, KeyError, TypeError, AttributeError):
                 st.warning("답변의 근거를 확인하지 못했습니다. 잠시 뒤 다시 질문하거나 아래 위키 문서를 확인해 주세요.")
     result = st.session_state.get("job_wiki_answer")
     if result:
