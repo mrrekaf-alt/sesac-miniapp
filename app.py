@@ -31,6 +31,7 @@ from official_data import (
 )
 from solar import invoke_solar
 from usage_rag import DOC_TYPE, answer_question, paragraphs
+from wiki_agent import WikiError, answer_wiki_question, catalog as wiki_catalog, source_url as wiki_source_url
 
 # 바꿀 자리: SYSTEM_PROMPT 와 생성 파라미터
 SYSTEM_PROMPT = """[역할]
@@ -458,6 +459,58 @@ def show_guide():
             st.markdown(f"**문단 {number}**  \n{body}")
 
 
+def show_job_wiki():
+    st.title("채용 공고 위키 질문")
+    st.caption("공고 5건의 수집 기록을 바탕으로 답합니다. 검색 색인 부분 자료가 포함되어 있으며 현재 채용 여부를 확인한 자료는 아닙니다.")
+    with st.form("job_wiki"):
+        question = st.text_input(
+            "위키에 질문하기", max_chars=600,
+            placeholder="토스뱅크와 토스증권의 Python/R 요구 수준은 어떻게 다른가요?",
+        )
+        submit = st.form_submit_button("위키에 물어보기", type="primary")
+    if submit:
+        st.session_state.pop("job_wiki_answer", None)
+        if not question.strip():
+            st.info("채용 공고에서 확인하고 싶은 내용을 입력해 주세요.")
+        elif not os.getenv("UPSTAGE_API_KEY"):
+            st.warning("지금은 자동 답변을 사용할 수 없습니다. 아래 위키 목차에서 문서를 확인해 주세요.")
+        else:
+            try:
+                with st.spinner("질문에 필요한 위키 문서를 확인하고 있습니다."):
+                    st.session_state["job_wiki_answer"] = answer_wiki_question(question, model=MODEL)
+            except (APIError, WikiError, OSError, KeyError, TypeError, AttributeError):
+                st.warning("답변의 근거를 확인하지 못했습니다. 잠시 뒤 다시 질문하거나 아래 위키 문서를 확인해 주세요.")
+    result = st.session_state.get("job_wiki_answer")
+    if result:
+        st.subheader("답변")
+        st.caption(f"질문 · {result['question']}")
+        if result["found"] is False:
+            st.info(result["answer"])
+        else:
+            st.markdown(result["answer"])
+        if result["partial_sources"]:
+            st.caption("일부 근거는 검색 색인에서 수집한 부분 자료입니다. 전체 요건과 현재 모집 여부는 확인하지 못했습니다.")
+        st.caption("호출한 도구 · " + (", ".join(result["tools"]) or "없음"))
+        st.subheader("참고 문서")
+        if result["references"]:
+            for number, reference in enumerate(result["references"], 1):
+                st.markdown(f"[{number}] [{reference['file']}]({reference['url']})")
+                st.caption("출처 · " + ", ".join(reference["source_ids"]))
+        else:
+            st.caption("답변에 인용한 위키 문서가 없습니다.")
+        if result["documents_read"]:
+            with st.expander("도구가 읽은 문서"):
+                for filename in result["documents_read"]:
+                    st.write(filename)
+    try:
+        entries = wiki_catalog()
+        with st.expander("위키 목차와 원본 보기"):
+            for entry in entries:
+                st.markdown(f"[{entry['file']}]({wiki_source_url(entry['file'])}) · {entry['description']}")
+    except (OSError, WikiError, ValueError, KeyError):
+        st.warning("위키 목차를 읽지 못했습니다. 잠시 뒤 다시 확인해 주세요.")
+
+
 # 바꿀 자리: 화면 글(탭 제목, 제목, 설명, 입력 칸 이름, 버튼 글자, 안내 문장)
 st.set_page_config(page_title="시간대별 이용량 변동 분석")
 live_panel = {
@@ -470,11 +523,14 @@ if live_panel:
     st.stop()
 
 view = st.segmented_control(
-    "메뉴", ["이용량 분석", "문서 질문"], default="이용량 분석",
+    "메뉴", ["이용량 분석", "문서 질문", "채용 공고 위키 질문"], default="이용량 분석",
     key="view", bind="query-params", label_visibility="collapsed",
 )
 if view == "문서 질문":
     show_guide()
+    st.stop()
+if view == "채용 공고 위키 질문":
+    show_job_wiki()
     st.stop()
 
 st.title("시간대별 이용량 변동 분석")

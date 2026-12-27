@@ -6,6 +6,51 @@
 
 [Streamlit 미니앱](https://sesac-miniapp.streamlit.app/) · [문서 질문 바로가기](https://sesac-miniapp.streamlit.app/?view=문서%20질문) · [Vercel 발표 자료](https://presentation-sigma-puce-13.vercel.app/)
 
+[채용 공고 위키 질문 바로가기](https://sesac-miniapp.streamlit.app/?view=채용%20공고%20위키%20질문)
+
+## 채용 공고 위키 질문
+
+‘채용 공고 위키 질문’ 메뉴에서 데이터 분석가 채용 공고 수집 기록 5건에 질문할 수 있습니다. [원본 LLM Wiki](https://github.com/mrrekaf-alt/sesac-llm-wiki)의 개념 문서 27개와 출처 기록을 복사했습니다. 공식 본문 기반 기록은 2건, 검색 색인 부분 기록은 3건이며 현재 채용 여부와 부분 자료의 전체 요건은 확인하지 못했습니다.
+
+예시 질문:
+
+- 수집한 공고의 공통 SQL 역량은 무엇인가요?
+- 토스뱅크와 토스증권의 Python/R 요구 수준은 어떻게 다른가요?
+- 각 공고의 연봉 범위는 얼마인가요?
+
+Solar에는 먼저 목차만 제공합니다. 모델이 필요하다고 판단하면 `wiki_search`를 호출해 목차에 등록된 문서 본문을 읽습니다. 인사나 사용법에 도구가 필요 없다고 판단하면 위키 사용 안내를 표시합니다. 문서를 확인하지 않은 채용 사실은 표시하지 않습니다. 임베딩이나 외부 검색은 사용하지 않습니다.
+
+도구를 사용한 답변은 읽은 문서의 문장과 대조해 인용으로 표시합니다. 답변 아래에는 실제 호출한 도구와 참고 문서의 파일 이름·원본 출처·고정 커밋 링크가 표시됩니다. 근거가 없으면 없다고 안내하며, 확인한 문서 목록도 펼쳐 볼 수 있습니다. 검색 색인 부분 자료를 인용하면 그 한계가 함께 표시됩니다.
+
+위키는 [원본 커밋 605f995](https://github.com/mrrekaf-alt/sesac-llm-wiki/tree/605f995d344dfd3f9c9464dbe383b0aeb490169e)를 기준으로 복사했습니다. 버전과 원본·복사본 해시는 [wiki_snapshot.json](wiki_snapshot.json)에 있습니다. 목차와 변경 기록의 운영 자료 링크만 원본 저장소로 연결하고, 개념 문서와 원본 기록의 바이트는 보존했습니다. 원본 위키가 갱신되면 새 스냅샷을 동기화한 뒤 다시 점검해야 합니다.
+
+### 위키 연동 테스트 실행
+
+```powershell
+# 외부 API 호출 없는 도구·출처·화면 검사와 기존 문서 질문 회귀 검사
+uv run python -X utf8 -m unittest test_wiki_agent test_usage_rag -v
+
+# 앱의 정상 설정을 사용해 실제 Solar 호출을 확인하는 명시적 실행
+uv run python -X utf8 test_wiki_live.py
+```
+
+실제 호출 검사의 결과는 [wiki_live_results.json](wiki_live_results.json)에 기록합니다.
+
+### 위키 연동 테스트 결과 — 2026-12-28T00:56:43+09:00
+
+- 외부 호출 없는 단위·화면·기존 문서 질문 회귀 검사: **26개 통과**.
+- 실제 Solar API와 Streamlit AppTest 검사: **4개 통과**.
+- 실제 브라우저에서 Python/R 질문의 답변, 호출 도구, 참고 파일과 출처 링크 표시를 확인했습니다.
+
+| 실제 호출 사례 | 도구 호출 | 결과 |
+|---|---|---|
+| 인사 | 없음 | 위키 사용 안내, 참고 문서 없음 |
+| SQL 공통 요건 | wiki_search | 자료 5건의 출처가 연결된 SQL 문장 확인 |
+| Python/R 요구·우대 | wiki_search | 토스뱅크 요구 역량과 토스증권 우대 경험 구분 |
+| 연봉 범위 | wiki_search | 위키에 근거가 없다고 안내, 추정 금액 없음 |
+
+[도구와 참고 문서 표시 화면](images/wiki-question-result.png) · [실제 호출 결과](wiki_live_results.json)
+
 로컬에서 실행하려면 프로젝트 폴더에서 다음 명령을 실행한 뒤 터미널에 표시되는 주소를 엽니다.
 
 ```powershell
@@ -18,6 +63,9 @@ uv run streamlit run app.py
 |---|---|
 | [app.py](app.py) | Streamlit 화면을 구성하고 입력을 검증합니다. 시간대별 변화율을 계산하고 Solar의 설명을 표시합니다. |
 | [usage_rag.py](usage_rag.py) | 안내서를 문단으로 나눠 Supabase에 저장하고, 질문에 가까운 문단을 검색해 답변을 원문과 대조합니다. |
+| [wiki_agent.py](wiki_agent.py) | Solar의 위키 도구 선택을 처리하고, 목차에 등록된 문서만 읽어 답변의 인용을 검증합니다. |
+| [wiki](wiki/index.md), [raw](raw), [wiki_snapshot.json](wiki_snapshot.json) | 채용 공고 위키 스냅샷, 원본 수집 기록과 동기화 버전·해시입니다. |
+| [test_wiki_agent.py](test_wiki_agent.py), [test_wiki_live.py](test_wiki_live.py) | 위키 도구·출처·화면 검사와 실제 Solar 호출 확인입니다. |
 | [solar.py](solar.py) | `invoke_solar` 함수에서 LangChain의 `ChatUpstage`로 Solar를 호출하고 응답 텍스트를 반환합니다. |
 | [analysis_result.py](analysis_result.py) | 원인 가설, 참고 메모 근거, 확인 자료의 응답 구조를 정의하고 검증합니다. |
 | [official_data.py](official_data.py), [data](data) | 서울역 공식 승하차 집계와 시간대별 공개 파일 자동 조회를 처리합니다. |

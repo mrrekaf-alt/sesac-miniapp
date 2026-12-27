@@ -1,0 +1,3 @@
+wiki/** text eol=lf
+raw/** -text
+wiki_snapshot.json text eol=lf

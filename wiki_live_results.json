@@ -1,0 +1,110 @@
+{
+  "실행 시각": "2026-12-28T00:56:43+09:00",
+  "방식": "실제 Solar API와 Streamlit AppTest",
+  "cases": [
+    {
+      "case": "인사",
+      "passed": true,
+      "result": {
+        "question": "안녕하세요",
+        "answer": "안녕하세요. 채용 공고의 요구 역량이나 회사별 차이를 질문해 주세요. 필요한 경우 위키 문서를 확인해 답합니다.",
+        "found": null,
+        "tools": [],
+        "references": [],
+        "documents_read": [],
+        "partial_sources": []
+      },
+      "warnings": []
+    },
+    {
+      "case": "SQL 공통 요건",
+      "passed": true,
+      "result": {
+        "question": "수집한 5개 공고에서 공통으로 요구하는 SQL 역량은 무엇인가요?",
+        "answer": "토스뱅크는 비즈니스 로직을 SQL로 구현하는 역량을 요구한다. [1]\n\n토스증권은 SQL로 데이터를 추출·정제하고 결과를 검증하는 역량을 요구한다. [1]\n\n토스플레이스의 검색 색인 수집 기록에는 비즈니스 로직을 SQL로 구현하는 역량을 요구한다고 적혀 있다. [1]\n\n토스 Data Analyst(Compliance)의 검색 색인 수집 기록에는 SQL 기반 데이터 추출·분석 역량을 요구한다고 적혀 있다. [1]\n\n토스 DIA의 검색 색인 수집 기록에는 SQL 기반 데이터 가공·추출·분석 역량을 요구한다고 적혀 있다. [1]",
+        "found": true,
+        "tools": [
+          "wiki_search"
+        ],
+        "references": [
+          {
+            "file": "역량/SQL.md",
+            "title": "SQL",
+            "url": "https://github.com/mrrekaf-alt/sesac-llm-wiki/blob/605f995d344dfd3f9c9464dbe383b0aeb490169e/wiki/%EC%97%AD%EB%9F%89/SQL.md",
+            "source_ids": [
+              "note-01",
+              "note-02",
+              "note-03",
+              "note-04",
+              "note-05"
+            ]
+          }
+        ],
+        "documents_read": [
+          "회사/토스뱅크.md",
+          "회사/토스증권.md",
+          "회사/토스플레이스.md",
+          "회사/토스.md",
+          "역량/SQL.md"
+        ],
+        "partial_sources": [
+          "note-03",
+          "note-04",
+          "note-05"
+        ]
+      },
+      "warnings": []
+    },
+    {
+      "case": "Python/R 요구·우대",
+      "passed": true,
+      "result": {
+        "question": "토스뱅크와 토스증권의 Python/R 요구 수준은 어떻게 다른가요?",
+        "answer": "토스뱅크는 Python/R을 활용한 분석 역량을 요구한다. [1]\n\n토스증권은 Python/R을 활용한 통계 분석·데이터 처리 경험을 우대한다. [1]",
+        "found": true,
+        "tools": [
+          "wiki_search"
+        ],
+        "references": [
+          {
+            "file": "역량/Python_R.md",
+            "title": "Python/R",
+            "url": "https://github.com/mrrekaf-alt/sesac-llm-wiki/blob/605f995d344dfd3f9c9464dbe383b0aeb490169e/wiki/%EC%97%AD%EB%9F%89/Python_R.md",
+            "source_ids": [
+              "note-01",
+              "note-02"
+            ]
+          }
+        ],
+        "documents_read": [
+          "회사/토스뱅크.md",
+          "회사/토스증권.md",
+          "역량/Python_R.md"
+        ],
+        "partial_sources": []
+      },
+      "warnings": []
+    },
+    {
+      "case": "근거 없는 연봉",
+      "passed": true,
+      "result": {
+        "question": "각 공고의 연봉 범위는 얼마인가요?",
+        "answer": "현재 위키에는 이 질문에 답할 근거가 없습니다.",
+        "found": false,
+        "tools": [
+          "wiki_search"
+        ],
+        "references": [],
+        "documents_read": [
+          "회사/토스뱅크.md",
+          "회사/토스증권.md",
+          "회사/토스플레이스.md",
+          "회사/토스.md"
+        ],
+        "partial_sources": []
+      },
+      "warnings": []
+    }
+  ]
+}
